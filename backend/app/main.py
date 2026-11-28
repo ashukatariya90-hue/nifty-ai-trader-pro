@@ -23,13 +23,21 @@ from .providers.stream_manager import MarketStreamManager
 from .providers.contracts import parse_tick
 from .providers.nse_mcp import discover_tools, call_readonly_tool
 
-app = FastAPI(title="NIFTY AI TRADER PRO — Read-only Market Intelligence", version="7.0.0-alpha1")
+app = FastAPI(title="NIFTY AI TRADER PRO — Read-only Market Intelligence", version="7.1.0-alpha1")
 ledger = PaperLedger(500000)
 market_provider = AuthorizedFeedAdapter()
 angel_one_provider = AngelOneMarketDataAdapter()
 news_provider = NewsSentimentProvider()
 stream_manager = MarketStreamManager()
 historical_replays: dict[str, dict] = {}
+
+# Synthetic refresh exists only to exercise the read-only UI and paper stream.
+# It is not an exchange feed and must never be presented as real market data.
+SIMULATION_REFRESH_SECONDS = 10
+_simulation_refresh_task: asyncio.Task | None = None
+_simulation_refresh_count = 0
+_simulation_last_refresh: str | None = None
+_simulation_price = 25000.0
 
 class CloseSeries(BaseModel):
     close_prices: list[float] = Field(min_length=1, max_length=10000)
@@ -82,7 +90,7 @@ async def nse_public_query(payload: dict):
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "service": "nifty-ai-trader-pro-backend", "version": "7.0.0-alpha1",
+    return {"status": "ok", "service": "nifty-ai-trader-pro-backend", "version": "7.1.0-alpha1",
             "mode": "EDUCATIONAL_PAPER_ONLY", "real_orders_enabled": False, "virtual_capital": 500000}
 
 @app.get("/api/providers/status")
@@ -100,6 +108,78 @@ async def simulation_status():
     return {"mode": "SIMULATED_ONLY", "symbol": "NIFTY", "baseline": 25000.0,
             "market_data_is_real": False, "real_orders_enabled": False,
             "message": "Synthetic educational data only; not exchange prices."}
+
+@app.get("/api/simulation/refresh-status")
+async def simulation_refresh_status():
+    return {
+        "enabled": True,
+        "interval_seconds": SIMULATION_REFRESH_SECONDS,
+        "refresh_count": _simulation_refresh_count,
+        "last_refresh": _simulation_last_refresh,
+        "source": "SIMULATED_RANDOM_WALK",
+        "data_type": "SYNTHETIC_NOT_MARKET_DATA",
+        "read_only": True,
+        "provider_connected": False,
+        "live_data_verified": False,
+        "real_orders_enabled": False,
+        "note": "Automatic synthetic refresh is for UI and paper testing only; it is not a live or historical exchange feed."
+    }
+
+
+async def synthetic_refresh_loop():
+    """Publish a clearly labelled synthetic test tick every ten seconds."""
+    global _simulation_refresh_count, _simulation_last_refresh, _simulation_price
+    while True:
+        try:
+            # Do not overwrite a user-requested historical replay.
+            if any(state.get("status") == "RUNNING"
+                   for state in historical_replays.values()):
+                await asyncio.sleep(SIMULATION_REFRESH_SECONDS)
+                continue
+
+            _simulation_price = round(
+                max(100.0, _simulation_price + random.uniform(-8.0, 8.0)), 2
+            )
+            now = datetime.now(timezone.utc)
+            tick = parse_tick(
+                {
+                    "symbol": "NIFTY",
+                    "last_price": _simulation_price,
+                    "exchange_timestamp": now.isoformat(),
+                },
+                source="SIMULATED_RANDOM_WALK",
+            )
+            accepted = await stream_manager.publish(tick)
+            if accepted:
+                _simulation_refresh_count += 1
+                _simulation_last_refresh = now.isoformat()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # A temporary test-stream error must not stop the FastAPI service.
+            pass
+
+        await asyncio.sleep(SIMULATION_REFRESH_SECONDS)
+
+
+@app.on_event("startup")
+async def start_synthetic_refresh():
+    global _simulation_refresh_task
+    if _simulation_refresh_task is None or _simulation_refresh_task.done():
+        _simulation_refresh_task = asyncio.create_task(synthetic_refresh_loop())
+
+
+@app.on_event("shutdown")
+async def stop_synthetic_refresh():
+    global _simulation_refresh_task
+    if _simulation_refresh_task is not None:
+        _simulation_refresh_task.cancel()
+        try:
+            await _simulation_refresh_task
+        except asyncio.CancelledError:
+            pass
+        _simulation_refresh_task = None
+
 
 @app.get("/api/simulation/snapshot")
 async def simulation_snapshot(seed: int = 20261121):
@@ -150,7 +230,7 @@ async def market():
                 "source": event["source"], "status": event["freshness"],
                 "exchange_timestamp": event["exchange_timestamp"],
                 "read_only": True, "real_orders_enabled": False,
-                "note": "Latest validated provider event. Verify freshness before interpreting."}
+                "note": "Latest cached event. Check its source and freshness; synthetic data is not an exchange quote."}
     return {
         "symbol": "NIFTY", "value": None, "source": "NO_LIVE_FEED",
         "status": "OFFLINE", "read_only": True, "real_orders_enabled": False,
@@ -195,7 +275,7 @@ async def v6_stream_health():
     snapshot = stream_manager.latest_snapshot()
     event_states = {symbol: event["freshness"] for symbol, event in snapshot["events"].items()}
     return {
-        "app_version": "7.0.0-alpha1",
+        "app_version": "7.1.0-alpha1",
         "stream_status": snapshot["status"],
         "connected_clients": status["connected_clients"],
         "symbols_cached": status["symbols_cached"],
@@ -214,7 +294,7 @@ async def v6_stream_health():
 async def v6_diagnostics():
     """Operational diagnostics for the read-only stream; no credentials or orders."""
     return {
-        "app_version": "7.0.0-alpha1",
+        "app_version": "7.1.0-alpha1",
         "mode": "EDUCATIONAL_PAPER_ONLY",
         "stream": stream_manager.status(),
         "provider_connections": {
@@ -230,7 +310,7 @@ async def v6_diagnostics():
 @app.get("/api/v5/integration-status")
 async def integration_status():
     return {
-        "app_version": "7.0.0-alpha1",
+        "app_version": "7.1.0-alpha1",
         "integration_foundation": "READY_FOR_PROVIDER_IMPLEMENTATION",
         "angel_one": await angel_one_provider.status(),
         "authorized_provider": market_provider.status(),
