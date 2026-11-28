@@ -1,4 +1,3 @@
-
 """Read-only normalized market-data contract with explicit provenance and freshness."""
 
 from dataclasses import dataclass
