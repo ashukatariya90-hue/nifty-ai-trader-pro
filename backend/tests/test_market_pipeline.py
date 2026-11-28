@@ -1,3 +1,4 @@
+
 import asyncio
 from datetime import datetime, timedelta, timezone
 
@@ -5,7 +6,7 @@ from backend.app.providers.contracts import parse_tick
 from backend.app.providers.stream_manager import MarketStreamManager
 
 
-def make_tick(price=25000, seconds_old=0):
+def make_tick(price=25000, seconds_old=0, delayed=False):
     now = datetime.now(timezone.utc)
     exchange_time = now - timedelta(seconds=seconds_old)
 
@@ -14,6 +15,7 @@ def make_tick(price=25000, seconds_old=0):
             "symbol": "NIFTY",
             "last_price": price,
             "exchange_timestamp": exchange_time.isoformat(),
+            "delayed": delayed,
         },
         source="SIMULATED_TEST",
         received_at=now,
@@ -108,5 +110,70 @@ def test_websocket_receives_simulated_event():
         assert client.messages[0]["real_orders_enabled"] is False
 
         await manager.disconnect(client)
+
+    asyncio.run(run())
+
+
+def test_status_and_latest_snapshot_report_same_freshness(monkeypatch):
+    manager = MarketStreamManager()
+    tick = make_tick()
+
+    async def publish():
+        assert await manager.publish(tick) is True
+
+    asyncio.run(publish())
+
+    fixed_now = tick.exchange_timestamp + timedelta(seconds=20)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is not None:
+                return fixed_now.astimezone(tz)
+            return fixed_now.replace(tzinfo=None)
+
+    monkeypatch.setattr(
+        "backend.app.providers.stream_manager.datetime",
+        FrozenDateTime,
+    )
+
+    status_freshness = manager.status()["last_event"]["freshness"]
+    snapshot_freshness = (
+        manager.latest_snapshot()["events"]["NIFTY"]["freshness"]
+    )
+
+    assert status_freshness == "STALE"
+    assert snapshot_freshness == "STALE"
+    assert status_freshness == snapshot_freshness
+
+
+def test_fresh_event_is_reported_as_fresh():
+    manager = MarketStreamManager()
+    tick = make_tick()
+
+    async def run():
+        assert await manager.publish(tick) is True
+
+        assert manager.status()["last_event"]["freshness"] == "FRESH"
+        assert (
+            manager.latest_snapshot()["events"]["NIFTY"]["freshness"]
+            == "FRESH"
+        )
+
+    asyncio.run(run())
+
+
+def test_delayed_historical_event_keeps_delayed_classification():
+    manager = MarketStreamManager()
+    tick = make_tick(seconds_old=120, delayed=True)
+
+    async def run():
+        assert await manager.publish(tick) is True
+
+        assert manager.status()["last_event"]["freshness"] == "DELAYED"
+        assert (
+            manager.latest_snapshot()["events"]["NIFTY"]["freshness"]
+            == "DELAYED"
+        )
 
     asyncio.run(run())
