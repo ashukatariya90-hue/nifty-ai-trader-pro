@@ -636,7 +636,7 @@ Full response: $raw"""
     }
 }
 
-@Composable private fun IntegrationStatus(prefs: android.content.SharedPreferences, defaultApiBaseUrl: String) {
+@Composable private fun LegacyIntegrationStatus(prefs: android.content.SharedPreferences, defaultApiBaseUrl: String) {
     var apiBaseUrl by remember { mutableStateOf(prefs.getString("api_base_url", defaultApiBaseUrl).orEmpty()) }
     var urlDraft by remember { mutableStateOf(apiBaseUrl) }
     var saveMessage by remember { mutableStateOf("") }
@@ -1302,4 +1302,165 @@ private fun calcRsi(values:List<Double>,period:Int):Double? {
 @Composable private fun Watch(name:String,value:String) { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(name,fontSize=13.sp,fontWeight=FontWeight.Medium);Text(value,color=MUTED,fontSize=11.sp)} }
 @Composable private fun Field(label:String,value:String,onValue:(String)->Unit,numeric:Boolean) {
     OutlinedTextField(value,onValue,label={Text(label)},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=if(numeric)KeyboardType.Decimal else KeyboardType.Text),modifier=Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun IntegrationStatus(
+    prefs: android.content.SharedPreferences,
+    defaultApiBaseUrl: String
+) {
+    var apiUrl by remember {
+        mutableStateOf(
+            prefs.getString("api_base_url", defaultApiBaseUrl)
+                .orEmpty().trim().trimEnd('/')
+        )
+    }
+    var status by remember { mutableStateOf("NOT CHECKED") }
+    var details by remember {
+        mutableStateOf("Check whether your educational backend is reachable.")
+    }
+    var checking by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            PanelCard {
+                Text(
+                    "BACKEND INTEGRATION",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Pill("EDUCATIONAL • PAPER ONLY", AMBER)
+                Text(
+                    "This screen checks backend availability. " +
+                    "It does not connect a brokerage account or place orders.",
+                    color = MUTED,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        item {
+            PanelCard {
+                Text("BACKEND URL", fontWeight = FontWeight.Bold)
+
+                OutlinedTextField(
+                    value = apiUrl,
+                    onValueChange = { apiUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("HTTPS backend URL") }
+                )
+
+                Button(
+                    onClick = {
+                        val candidate = apiUrl.trim().trimEnd('/')
+                        val valid = runCatching {
+                            val parsed = URL(candidate)
+                            parsed.protocol == "https" &&
+                                parsed.host.isNotBlank()
+                        }.getOrDefault(false)
+
+                        if (!valid) {
+                            status = "INVALID URL"
+                            details = "Enter a valid HTTPS backend URL."
+                        } else {
+                            apiUrl = candidate
+                            prefs.edit()
+                                .putString("api_base_url", candidate)
+                                .apply()
+                            status = "URL SAVED"
+                            details = "Backend URL saved on this device."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("SAVE BACKEND URL")
+                }
+            }
+        }
+
+        item {
+            PanelCard {
+                Text("BACKEND HEALTH", fontWeight = FontWeight.Bold)
+                StatusRow("Connection", status)
+                Text(details, color = MUTED, fontSize = 12.sp)
+
+                Button(
+                    enabled = !checking && apiUrl.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        checking = true
+                        status = "CHECKING"
+
+                        Thread {
+                            var result = "CONNECTION FAILED"
+                            var message = "Backend could not be reached."
+
+                            try {
+                                val connection =
+                                    URL("$apiUrl/api/health")
+                                        .openConnection() as HttpURLConnection
+
+                                connection.requestMethod = "GET"
+                                connection.connectTimeout = 10000
+                                connection.readTimeout = 10000
+
+                                val code = connection.responseCode
+                                val stream =
+                                    if (code in 200..299)
+                                        connection.inputStream
+                                    else
+                                        connection.errorStream
+
+                                val raw = stream?.bufferedReader()
+                                    ?.use { it.readText() }.orEmpty()
+
+                                if (code in 200..299) {
+                                    val response = JSONObject(raw)
+                                    result = "BACKEND REACHABLE"
+                                    message =
+                                        "Version: ${response.optString("version")}\n" +
+                                        "Mode: ${response.optString("mode")}\n" +
+                                        "Real orders enabled: " +
+                                        response.optBoolean("real_orders_enabled")
+                                } else {
+                                    result = "HTTP $code"
+                                    message = raw.take(300)
+                                }
+
+                                connection.disconnect()
+                            } catch (e: Exception) {
+                                message = e.message ?: "Network error"
+                            }
+
+                            Handler(Looper.getMainLooper()).post {
+                                status = result
+                                details = message
+                                checking = false
+                            }
+                        }.start()
+                    }
+                ) {
+                    Text(if (checking) "CHECKING…" else "CHECK BACKEND")
+                }
+            }
+        }
+
+        item {
+            PanelCard {
+                Text("SAFETY STATUS", fontWeight = FontWeight.Bold)
+                StatusRow("App mode", "PAPER / EDUCATIONAL")
+                StatusRow("Real orders", "DISABLED")
+                StatusRow("Live market feed", "NOT VERIFIED")
+                Text(
+                    "Synthetic and historical data are for software testing only.",
+                    color = AMBER,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
 }
