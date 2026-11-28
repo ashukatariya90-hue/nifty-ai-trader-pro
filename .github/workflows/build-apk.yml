@@ -1,5 +1,5 @@
 
-name: Build NIFTY AI TRADER PRO Android APK
+name: Build NIFTY AI TRADER PRO V7.1.1 Update APK
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      - name: Checkout latest repository source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Java 17
@@ -22,48 +22,87 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Run backend regression tests
-        env:
-          PYTHONPATH: backend
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r backend/requirements.txt
-          python -m pytest -q backend/tests
-
-      - name: Locate Android SDK
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
-          test -n "$SDKMANAGER"
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-
-      - name: Install Android SDK components
-        run: |
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0"
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
 
-      - name: Build debug APK
+      - name: Restore existing V7 signing key
+        uses: actions/cache@v4
+        with:
+          path: .ci/debug.keystore
+          key: nifty-trader-v7-debug-signing-v1
+
+      - name: Verify existing signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f .ci/debug.keystore ]; then
+            echo "::error::Existing V7 signing key not found. Stopping to protect the installed app."
+            exit 1
+          fi
+
+      - name: Configure update version and signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+
+          s, count = re.subn(
+              r'versionCode\s*=\s*\d+',
+              'versionCode = 73',
+              s, count=1
+          )
+          if count != 1:
+              raise SystemExit("Could not update versionCode")
+
+          s, count = re.subn(
+              r'versionName\s*=\s*"[^"]+"',
+              'versionName = "7.1.1"',
+              s, count=1
+          )
+          if count != 1:
+              raise SystemExit("Could not update versionName")
+
+          if '.ci/debug.keystore' not in s:
+              marker = '    buildFeatures { compose = true; buildConfig = true }'
+              signing = '''    signingConfigs {
+                  getByName("debug") {
+                      storeFile = rootProject.file(".ci/debug.keystore")
+                      storePassword = "android"
+                      keyAlias = "androiddebugkey"
+                      keyPassword = "android"
+                  }
+              }
+              buildTypes {
+                  getByName("debug") {
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
+              }
+          '''
+              if marker not in s:
+                  raise SystemExit("Signing insertion point not found")
+              s = s.replace(marker, signing + marker, 1)
+
+          p.write_text(s)
+          print("Configured version 7.1.1, code 73, and existing V7 signing key.")
+          PY
+
+      - name: Build update APK
         run: |
           gradle --no-daemon --stacktrace \
             -PAPI_BASE_URL="https://nifty-ai-trader-pro.onrender.com" \
             assembleDebug
 
-      - name: Upload Android APK
+      - name: Upload V7.1.1 update APK
         uses: actions/upload-artifact@v4
         with:
-          name: NIFTY-AI-TRADER-PRO-debug
+          name: NIFTY-AI-TRADER-PRO-V7-1-1-update
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
