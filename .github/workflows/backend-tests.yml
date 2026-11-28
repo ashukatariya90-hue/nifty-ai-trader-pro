@@ -30,6 +30,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
-      - name: Run paper-only market pipeline tests
+      - name: Run complete backend test suite
         run: |
-          python -m pytest backend/tests/test_market_pipeline.py -q
+          python -m pytest backend/tests/ -v
