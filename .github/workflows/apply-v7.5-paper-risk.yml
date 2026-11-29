@@ -1,0 +1,70 @@
+
+name: Apply and Test V7.5 Paper Risk Patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apply-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Extract only approved V7.5 files
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          archive = Path("NIFTY_AI_TRADER_PRO_V7_5_DRAFT_PATCH.zip")
+          if not archive.is_file():
+              raise SystemExit("V7.5 patch ZIP was not found in repository root.")
+
+          approved = {
+              "backend/app/paper.py",
+              "backend/tests/test_paper_risk_v75.py",
+          }
+
+          with ZipFile(archive) as z:
+              available = set(z.namelist())
+              missing = approved - available
+              if missing:
+                  raise SystemExit(f"Missing expected ZIP files: {sorted(missing)}")
+
+              for name in approved:
+                  target = Path(name)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(z.read(name))
+                  print(f"Prepared: {name}")
+          PY
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Run complete backend test suite
+        env:
+          PYTHONPATH: ${{ github.workspace }}/backend:${{ github.workspace }}
+        run: |
+          python -m pytest backend/tests/ -v
+
+      - name: Save tested V7.5 patch
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NIFTY-AI-TRADER-PRO-V7.5-TESTED-PATCH
+          path: |
+            backend/app/paper.py
+            backend/tests/test_paper_risk_v75.py
+          if-no-files-found: error
