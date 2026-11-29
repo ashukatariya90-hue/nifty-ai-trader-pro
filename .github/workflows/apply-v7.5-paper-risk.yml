@@ -20,32 +20,33 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Extract only approved V7.5 files
+      - name: Extract approved V7.5.2 files
         run: |
           python - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile
 
           archive = Path("NIFTY_AI_TRADER_PRO_V7_5_DRAFT_PATCH.zip")
-          if not archive.is_file():
-              raise SystemExit("V7.5 patch ZIP was not found in repository root.")
-
           approved = {
               "backend/app/paper.py",
               "backend/tests/test_paper_risk_v75.py",
+              "backend/app/apply_v752_main_patch.py",
           }
+
+          if not archive.is_file():
+              raise SystemExit("V7.5.2 ZIP not found")
 
           with ZipFile(archive) as z:
               available = set(z.namelist())
               missing = approved - available
               if missing:
-                  raise SystemExit(f"Missing expected ZIP files: {sorted(missing)}")
+                  raise SystemExit(f"Missing files: {sorted(missing)}")
 
               for name in approved:
                   target = Path(name)
                   target.parent.mkdir(parents=True, exist_ok=True)
                   target.write_bytes(z.read(name))
-                  print(f"Prepared: {name}")
+                  print(f"Extracted: {name}")
           PY
 
       - name: Install dependencies
@@ -53,18 +54,24 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
+      - name: Apply V7.5.2 API patch
+        run: |
+          python backend/app/apply_v752_main_patch.py
+
       - name: Run complete backend test suite
         env:
           PYTHONPATH: ${{ github.workspace }}/backend:${{ github.workspace }}
         run: |
           python -m pytest backend/tests/ -v
 
-      - name: Save tested V7.5 patch
+      - name: Save complete tested V7.5.2 patch
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: NIFTY-AI-TRADER-PRO-V7.5-TESTED-PATCH
+          name: NIFTY-AI-TRADER-PRO-V7.5.2-TESTED
           path: |
             backend/app/paper.py
+            backend/app/main.py
+            backend/apply_v752_main_patch.py
             backend/tests/test_paper_risk_v75.py
           if-no-files-found: error
