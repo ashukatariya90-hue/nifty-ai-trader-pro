@@ -72,6 +72,6 @@ jobs:
           path: |
             backend/app/paper.py
             backend/app/main.py
-            backend/apply_v752_main_patch.py
+            backend/app/apply_v752_main_patch.py
             backend/tests/test_paper_risk_v75.py
           if-no-files-found: error
