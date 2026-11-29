@@ -137,10 +137,11 @@ def test_status_and_latest_snapshot_report_same_freshness(monkeypatch):
         FrozenDateTime,
     )
 
-    status_freshness = manager.status()["last_event"]["freshness"]
-    snapshot_freshness = (
-        manager.latest_snapshot()["events"]["NIFTY"]["freshness"]
-    )
+    status = manager.status()
+    snapshot = manager.latest_snapshot()
+
+    status_freshness = status["last_event"]["freshness"]
+    snapshot_freshness = snapshot["events"]["NIFTY"]["freshness"]
 
     assert status_freshness == "STALE"
     assert snapshot_freshness == "STALE"
