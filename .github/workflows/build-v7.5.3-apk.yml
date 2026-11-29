@@ -26,6 +26,9 @@ jobs:
           test -f "$PROJECT/settings.gradle.kts"
           test -f "$PROJECT/app/build.gradle.kts"
           test -f "$PROJECT/backend/app/main.py"
+          # Replace the repository backend completely so stale V7.4 tests
+          # from the checkout cannot be mixed with the V7.5.3 project.
+          rm -rf backend
           cp -a "$PROJECT"/. .
           grep -q 'versionCode = 75' app/build.gradle.kts
           grep -q 'versionName = "7.5.3-alpha1"' app/build.gradle.kts
