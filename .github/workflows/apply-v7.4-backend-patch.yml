@@ -1,0 +1,61 @@
+name: Apply NIFTY AI TRADER PRO V7.4 backend patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Extract and apply patch files only
+        shell: bash
+        run: |
+          set -euo pipefail
+          PATCH_ZIP="NIFTY_AI_TRADER_PRO_V7_4_BACKEND_PATCH.zip"
+          test -f "$PATCH_ZIP" || { echo "::error::Upload $PATCH_ZIP to repository root first"; exit 1; }
+          mkdir -p /tmp/v74-patch
+          unzip -q "$PATCH_ZIP" -d /tmp/v74-patch
+          test -f /tmp/v74-patch/backend/app/main.py
+          test -f /tmp/v74-patch/backend/tests/test_app.py
+          test -f /tmp/v74-patch/backend/tests/test_v74_api_alignment.py
+          cp /tmp/v74-patch/backend/app/main.py backend/app/main.py
+          cp /tmp/v74-patch/backend/tests/test_app.py backend/tests/test_app.py
+          cp /tmp/v74-patch/backend/tests/test_v74_api_alignment.py backend/tests/test_v74_api_alignment.py
+          echo "Applied only main.py and two test files; provider files were not touched."
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+
+      - name: Run full backend regression suite
+        env:
+          PYTHONPATH: backend
+        run: python -m pytest -q backend/tests
+
+      - name: Commit tested V7.4 backend patch
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/app/main.py backend/tests/test_app.py backend/tests/test_v74_api_alignment.py
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Apply NIFTY AI TRADER PRO V7.4 backend alignment"
+            git push origin HEAD:main
+          fi
