@@ -1,3 +1,4 @@
+
 name: Build NIFTY AI TRADER PRO V7.3 APK
 
 on:
@@ -15,12 +16,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify V7.3 Android source
+      - name: Verify Android source
         shell: bash
         run: |
           set -euo pipefail
 
-          test -f settings.gradle.kts || test -f settings.gradle
+          test -f settings.gradle.kts
           test -f app/build.gradle.kts
 
           SOURCE="app/src/main/java/com/example/niftyaitrader/MainActivity.kt"
@@ -29,12 +30,23 @@ jobs:
           grep -Fq 'versionCode = 74' app/build.gradle.kts
           grep -Fq 'versionName = "7.3.0-alpha1"' app/build.gradle.kts
 
-          grep -Fq 'fetchAutomaticEducationalDashboard' "$SOURCE" || {
-            echo "::error::Automatic dashboard function is missing from MainActivity.kt"
-            exit 1
-          }
+          grep -Fq 'MARKET ANALYSIS LAB' "$SOURCE"
+          grep -Fq 'loadAutomaticSample' "$SOURCE"
 
-          echo "V7.3 source verification passed."
+          echo "Android source verification passed."
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run backend regression tests
+        env:
+          PYTHONPATH: backend
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          python -m pytest -q backend/tests
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -47,7 +59,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Restore existing V7 signing key
+      - name: Restore existing V7 debug signing key
         uses: actions/cache@v4
         with:
           path: .ci/debug.keystore
@@ -56,12 +68,13 @@ jobs:
       - name: Verify signing key
         shell: bash
         run: |
+          set -euo pipefail
           if [ ! -f .ci/debug.keystore ]; then
-            echo "::error::Existing V7 signing key unavailable."
+            echo "::error::Existing V7 signing key was not restored."
             exit 1
           fi
 
-      - name: Configure signing
+      - name: Configure existing V7 signing
         shell: bash
         run: |
           python - <<'PY'
@@ -72,18 +85,18 @@ jobs:
           marker = "    buildFeatures {"
 
           signing = '''    signingConfigs {
-              getByName("debug") {
-                  storeFile = rootProject.file(".ci/debug.keystore")
-                  storePassword = "android"
-                  keyAlias = "androiddebugkey"
-                  keyPassword = "android"
+                  getByName("debug") {
+                      storeFile = rootProject.file(".ci/debug.keystore")
+                      storePassword = "android"
+                      keyAlias = "androiddebugkey"
+                      keyPassword = "android"
+                  }
               }
-          }
-          buildTypes {
-              getByName("debug") {
-                  signingConfig = signingConfigs.getByName("debug")
+              buildTypes {
+                  getByName("debug") {
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
               }
-          }
 
           '''
 
@@ -92,11 +105,20 @@ jobs:
                   raise SystemExit("Gradle signing insertion point not found")
               s = s.replace(marker, signing + marker, 1)
 
+          if "versionCode = 74" not in s:
+              raise SystemExit("Unexpected versionCode")
+
+          if 'versionName = "7.3.0-alpha1"' not in s:
+              raise SystemExit("Unexpected versionName")
+
           p.write_text(s)
           PY
 
       - name: Build V7.3 APK
-        run: gradle --no-daemon --stacktrace -PAPI_BASE_URL=https://nifty-ai-trader-pro.onrender.com assembleDebug
+        run: |
+          gradle --no-daemon --stacktrace \
+            -PAPI_BASE_URL=https://nifty-ai-trader-pro.onrender.com \
+            assembleDebug
 
       - name: Upload V7.3 APK
         uses: actions/upload-artifact@v4
