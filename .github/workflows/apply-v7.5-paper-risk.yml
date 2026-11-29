@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Extract approved V7.5.2 files
+      - name: Extract approved V7.5.3 files
         run: |
           python - <<'PY'
           from pathlib import Path
@@ -30,17 +30,19 @@ jobs:
           approved = {
               "backend/app/paper.py",
               "backend/tests/test_paper_risk_v75.py",
+              "backend/tests/test_paper_market_marks_auth_v753.py",
               "backend/app/apply_v752_main_patch.py",
+              "backend/app/apply_v753_main_patch.py",
           }
 
           if not archive.is_file():
-              raise SystemExit("V7.5.2 ZIP not found")
+              raise SystemExit("V7.5.3 ZIP not found")
 
           with ZipFile(archive) as z:
               available = set(z.namelist())
               missing = approved - available
               if missing:
-                  raise SystemExit(f"Missing files: {sorted(missing)}")
+                  raise SystemExit(f"Missing ZIP files: {sorted(missing)}")
 
               for name in approved:
                   target = Path(name)
@@ -58,20 +60,26 @@ jobs:
         run: |
           python backend/app/apply_v752_main_patch.py
 
+      - name: Apply V7.5.3 security patch
+        run: |
+          python backend/app/apply_v753_main_patch.py
+
       - name: Run complete backend test suite
         env:
           PYTHONPATH: ${{ github.workspace }}/backend:${{ github.workspace }}
         run: |
           python -m pytest backend/tests/ -v
 
-      - name: Save complete tested V7.5.2 patch
+      - name: Save tested V7.5.3 patch
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: NIFTY-AI-TRADER-PRO-V7.5.2-TESTED
+          name: NIFTY-AI-TRADER-PRO-V7.5.3-TESTED
           path: |
             backend/app/paper.py
             backend/app/main.py
             backend/app/apply_v752_main_patch.py
+            backend/app/apply_v753_main_patch.py
             backend/tests/test_paper_risk_v75.py
+            backend/tests/test_paper_market_marks_auth_v753.py
           if-no-files-found: error
