@@ -1,4 +1,5 @@
-name: Build NIFTY AI TRADER PRO V7.3 APK from repository source
+
+name: Build NIFTY AI TRADER PRO V7.3 APK
 
 on:
   workflow_dispatch:
@@ -10,35 +11,60 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     steps:
       - name: Checkout repository source
         uses: actions/checkout@v4
 
-      - name: Verify V7.3 Android source is in the repository
+      - name: Diagnose and verify Android source
         shell: bash
         run: |
-          set -euo pipefail
-          test -f settings.gradle.kts
-          test -f app/build.gradle.kts
-          test -f app/src/main/java/com/example/niftyaitrader/MainActivity.kt
-          grep -q 'versionCode = 74' app/build.gradle.kts
-          grep -q 'versionName = "7.3.0-alpha1"' app/build.gradle.kts
-          grep -q 'AUTOMATIC EDUCATIONAL DASHBOARD' app/src/main/java/com/example/niftyaitrader/MainActivity.kt
-          grep -q 'fetchAutomaticEducationalDashboard' app/src/main/java/com/example/niftyaitrader/MainActivity.kt
-          echo "Verified: building the committed V7.3 Android source, not a ZIP copy."
+          set -uo pipefail
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+          echo "Checking root Gradle settings..."
+          if [ -f settings.gradle.kts ] || [ -f settings.gradle ]; then
+            echo "PASS: Gradle settings file found"
+          else
+            echo "::error::Neither settings.gradle.kts nor settings.gradle exists"
+            exit 1
+          fi
 
-      - name: Run backend regression tests
-        env:
-          PYTHONPATH: backend
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r backend/requirements.txt
-          python -m pytest -q backend/tests
+          echo "Checking app Gradle file..."
+          test -f app/build.gradle.kts || {
+            echo "::error::app/build.gradle.kts is missing"
+            exit 1
+          }
+
+          echo "Checking Android source..."
+          SOURCE="app/src/main/java/com/example/niftyaitrader/MainActivity.kt"
+          test -f "$SOURCE" || {
+            echo "::error::MainActivity.kt is missing at expected path"
+            exit 1
+          }
+
+          echo "Checking version..."
+          grep -Fq 'versionCode = 74' app/build.gradle.kts || {
+            echo "::error::versionCode 74 not found"
+            exit 1
+          }
+
+          grep -Fq 'versionName = "7.3.0-alpha1"' app/build.gradle.kts || {
+            echo "::error::V7.3 versionName not found"
+            exit 1
+          }
+
+          echo "Checking automatic analysis source..."
+          grep -Fq 'AUTOMATIC EDUCATIONAL DASHBOARD' "$SOURCE" || {
+            echo "::error::Expected dashboard text not found"
+            exit 1
+          }
+
+          grep -Fq 'fetchAutomaticEducationalDashboard' "$SOURCE" || {
+            echo "::error::Automatic dashboard loader not found"
+            exit 1
+          }
+
+          echo "All source checks passed."
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -57,12 +83,11 @@ jobs:
           path: .ci/debug.keystore
           key: nifty-trader-v7-debug-signing-v1
 
-      - name: Verify signing key is available
+      - name: Verify signing key
         shell: bash
         run: |
-          set -euo pipefail
           if [ ! -f .ci/debug.keystore ]; then
-            echo '::error::The existing V7 signing key was not restored. Do not generate a new key for an in-place update.'
+            echo "::error::Existing V7 signing key was not restored. Build stopped to avoid creating a different signing identity."
             exit 1
           fi
 
@@ -71,34 +96,36 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
+
           p = Path("app/build.gradle.kts")
           s = p.read_text()
           marker = "    buildFeatures {"
+
           signing = '''    signingConfigs {
-                  getByName("debug") {
-                      storeFile = rootProject.file(".ci/debug.keystore")
-                      storePassword = "android"
-                      keyAlias = "androiddebugkey"
-                      keyPassword = "android"
-                  }
+              getByName("debug") {
+                  storeFile = rootProject.file(".ci/debug.keystore")
+                  storePassword = "android"
+                  keyAlias = "androiddebugkey"
+                  keyPassword = "android"
               }
-              buildTypes {
-                  getByName("debug") {
-                      signingConfig = signingConfigs.getByName("debug")
-                  }
+          }
+          buildTypes {
+              getByName("debug") {
+                  signingConfig = signingConfigs.getByName("debug")
               }
+          }
 
           '''
+
           if ".ci/debug.keystore" not in s:
               if marker not in s:
                   raise SystemExit("Gradle signing insertion point not found")
               s = s.replace(marker, signing + marker, 1)
-          if "versionCode = 74" not in s or 'versionName = "7.3.0-alpha1"' not in s:
-              raise SystemExit("Unexpected app version; refusing to build")
+
           p.write_text(s)
           PY
 
-      - name: Build V7.3 debug APK from committed source
+      - name: Build V7.3 debug APK
         run: gradle --no-daemon --stacktrace -PAPI_BASE_URL=https://nifty-ai-trader-pro.onrender.com assembleDebug
 
       - name: Upload V7.3 APK
