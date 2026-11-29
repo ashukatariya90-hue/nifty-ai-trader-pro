@@ -1,4 +1,3 @@
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,13 +12,11 @@ android {
         applicationId = "com.example.niftyaitrader"
         minSdk = 24
         targetSdk = 35
-
-        versionCode = 73
-        versionName = "7.2.0-alpha1"
+        versionCode = 74
+        versionName = "7.3.0-alpha1"
 
         val backendUrl = ((project.findProperty("API_BASE_URL") as String?)?.takeIf { it.isNotBlank() }
             ?: "https://nifty-ai-trader-pro.onrender.com")
-
         buildConfigField(
             "String",
             "API_BASE_URL",
