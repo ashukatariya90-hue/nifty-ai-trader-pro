@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Body
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Body, Header
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from .paper import PaperLedger
@@ -14,6 +14,8 @@ import io
 import random
 import asyncio
 import uuid
+import hmac
+import os
 from datetime import timedelta, timezone
 from datetime import datetime
 from .providers.authorized_feed import AuthorizedFeedAdapter
@@ -23,7 +25,7 @@ from .providers.stream_manager import MarketStreamManager
 from .providers.contracts import parse_tick
 from .providers.nse_mcp import discover_tools, call_readonly_tool
 
-app = FastAPI(title="NIFTY AI TRADER PRO — Read-only Market Intelligence", version="7.4.0-alpha1")
+app = FastAPI(title="NIFTY AI TRADER PRO — Read-only Market Intelligence", version="7.5.3-alpha1")
 ledger = PaperLedger(500000)
 market_provider = AuthorizedFeedAdapter()
 angel_one_provider = AngelOneMarketDataAdapter()
@@ -60,6 +62,12 @@ class PaperOrder(BaseModel):
     client_order_id: str | None = Field(default=None, max_length=80)
 
 
+class PaperMarketMarks(BaseModel):
+    prices: dict[str, float]
+    source: str = Field(min_length=1, max_length=80)
+    timestamp: str = Field(min_length=10, max_length=64)
+
+
 @app.get("/api/nse/status")
 async def nse_public_status():
     """Discover NSE's public read-only educational data tools."""
@@ -82,7 +90,7 @@ async def nse_public_query(payload: dict):
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "service": "nifty-ai-trader-pro-backend", "version": "7.4.0-alpha1",
+    return {"status": "ok", "service": "nifty-ai-trader-pro-backend", "version": "7.5.3-alpha1",
             "mode": "EDUCATIONAL_PAPER_ONLY", "real_orders_enabled": False, "virtual_capital": 500000}
 
 @app.get("/api/providers/status")
@@ -195,7 +203,7 @@ async def v6_stream_health():
     snapshot = stream_manager.latest_snapshot()
     event_states = {symbol: event["freshness"] for symbol, event in snapshot["events"].items()}
     return {
-        "app_version": "7.4.0-alpha1",
+        "app_version": "6.9.0",
         "stream_status": snapshot["status"],
         "connected_clients": status["connected_clients"],
         "symbols_cached": status["symbols_cached"],
@@ -214,7 +222,7 @@ async def v6_stream_health():
 async def v6_diagnostics():
     """Operational diagnostics for the read-only stream; no credentials or orders."""
     return {
-        "app_version": "7.4.0-alpha1",
+        "app_version": "6.9.0",
         "mode": "EDUCATIONAL_PAPER_ONLY",
         "stream": stream_manager.status(),
         "provider_connections": {
@@ -230,7 +238,7 @@ async def v6_diagnostics():
 @app.get("/api/v5/integration-status")
 async def integration_status():
     return {
-        "app_version": "7.4.0-alpha1",
+        "app_version": "6.9.0",
         "integration_foundation": "READY_FOR_PROVIDER_IMPLEMENTATION",
         "angel_one": await angel_one_provider.status(),
         "authorized_provider": market_provider.status(),
@@ -447,6 +455,42 @@ async def backtest(data: BacktestRequest):
         return ema_crossover_backtest(data.close_prices, data.fee_bps)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/paper/market-marks")
+async def update_paper_market_marks(
+    payload: PaperMarketMarks,
+    mark_token: str | None = Header(default=None, alias="X-Paper-Market-Mark-Token"),
+):
+    """Accept allowlisted, authenticated marks for paper display only."""
+    configured_token = os.getenv("PAPER_MARKS_API_TOKEN", "")
+    if len(configured_token) < 32:
+        raise HTTPException(status_code=503, detail="paper market-mark updates are disabled: secure token is not configured")
+    if not mark_token or not hmac.compare_digest(mark_token, configured_token):
+        raise HTTPException(status_code=401, detail="valid paper market-mark token required")
+
+    allowed_sources = {
+        item.strip().casefold()
+        for item in os.getenv("PAPER_MARKS_ALLOWED_SOURCES", "").split(",")
+        if item.strip()
+    }
+    if not allowed_sources:
+        raise HTTPException(status_code=503, detail="paper market-mark updates are disabled: no approved sources are configured")
+    if payload.source.strip().casefold() not in allowed_sources:
+        raise HTTPException(status_code=403, detail="market-mark source is not allowlisted")
+
+    try:
+        updated = ledger.update_market_prices(
+            payload.prices, source=payload.source, timestamp=payload.timestamp
+        )
+        return {
+            "updated": updated,
+            "classification": "AUTHENTICATED_ALLOWLISTED_EXTERNAL_MARKS_FOR_PAPER_DISPLAY_ONLY",
+            "real_orders_enabled": False,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
 
 @app.get("/api/paper/ledger")
 async def get_ledger():

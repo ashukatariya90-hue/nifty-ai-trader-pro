@@ -154,7 +154,7 @@ def test_current_integration_status_is_explicitly_offline():
     r = client.get("/api/v5/integration-status")
     assert r.status_code == 200
     body = r.json()
-    assert body["app_version"] == "7.4.0-alpha1"
+    assert body["app_version"] == "6.9.0"
     assert body["live_data_verified"] is False
     assert body["real_orders_enabled"] is False
     assert body["angel_one"]["connected"] is False
@@ -412,7 +412,7 @@ def test_v66_diagnostics_reports_read_only_stream_metrics():
     response = client.get("/api/v6/diagnostics")
     assert response.status_code == 200
     body = response.json()
-    assert body["app_version"] == "7.4.0-alpha1"
+    assert body["app_version"] == "6.9.0"
     assert body["mode"] == "EDUCATIONAL_PAPER_ONLY"
     assert body["real_orders_enabled"] is False
     assert body["live_data_verified"] is False
@@ -446,7 +446,7 @@ def test_v67_stream_health_is_read_only_and_explicit_about_provider_state():
     response = client.get("/api/v6/stream-health")
     assert response.status_code == 200
     body = response.json()
-    assert body["app_version"] == "7.4.0-alpha1"
+    assert body["app_version"] == "6.9.0"
     assert body["stream_status"] in {"OFFLINE_NO_EVENTS", "AVAILABLE"}
     assert body["provider_connected"] is False
     assert body["live_data_verified"] is False
@@ -457,6 +457,39 @@ def test_v67_stream_health_is_read_only_and_explicit_about_provider_state():
 
 def test_v67_diagnostics_exposes_heartbeat_metric():
     body = client.get("/api/v6/diagnostics").json()
-    assert body["app_version"] == "7.4.0-alpha1"
+    assert body["app_version"] == "6.9.0"
     assert "heartbeat_messages_sent" in body["stream"]["metrics"]
     assert body["real_orders_enabled"] is False
+
+
+def test_v74_automatic_analysis_sample_and_research_pipeline():
+    sample_response = client.get("/api/simulation/historical-sample?count=80")
+    assert sample_response.status_code == 200
+    sample = sample_response.json()
+    assert len(sample["candles"]) == 80
+    assert sample["source"] == "SYNTHETIC_HISTORICAL_SAMPLE"
+    assert "SYNTHETIC" in sample["data_type"]
+    assert sample["real_orders_enabled"] is False
+
+    candles = sample["candles"]
+    payload = {
+        "high": [c["high"] for c in candles],
+        "low": [c["low"] for c in candles],
+        "close": [c["close"] for c in candles],
+        "volume": [c["volume"] for c in candles],
+    }
+    context = client.post("/api/analysis/market-context", json=payload)
+    factors = client.post("/api/analysis/multi-factor", json=payload)
+    rows = [{"timestamp": c["date"], "open": c["open"], "high": c["high"],
+             "low": c["low"], "close": c["close"], "volume": c["volume"]}
+            for c in candles]
+    validation = client.post("/api/analysis/validate-dataset",
+                             json={"rows": rows, "interval_seconds": 300})
+    walk = client.post("/api/research/walk-forward",
+                       json={"close_prices": payload["close"], "min_history": 30})
+    assert context.status_code == factors.status_code == validation.status_code == walk.status_code == 200
+    assert context.json()["is_trade_signal"] is False
+    assert factors.json()["classification"] == "DESCRIPTIVE_HISTORICAL_CONTEXT_ONLY"
+    assert factors.json()["real_orders_enabled"] is False
+    assert validation.json()["valid"] is True
+    assert walk.json()["real_orders_enabled"] is False
