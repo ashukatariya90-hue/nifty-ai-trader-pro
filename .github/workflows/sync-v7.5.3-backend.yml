@@ -1,0 +1,70 @@
+name: Sync and test V7.5.3 paper-only backend
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-test-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Verify uploaded V7.5.3 project archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE="NIFTY_AI_TRADER_PRO_V7_5_3_COMPLETE.zip"
+          test -f "$ZIP_FILE"
+          unzip -l "$ZIP_FILE" | grep -q 'NIFTY_AI_TRADER_PRO_V5/backend/app/main.py'
+
+      - name: Replace repository backend with V7.5.3 backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          unzip -q "NIFTY_AI_TRADER_PRO_V7_5_3_COMPLETE.zip" -d "$TMP_DIR"
+          SOURCE="$TMP_DIR/NIFTY_AI_TRADER_PRO_V5/backend"
+          test -f "$SOURCE/app/main.py"
+          grep -q 'version="7.5.3-alpha1"' "$SOURCE/app/main.py"
+          rm -rf backend
+          mkdir -p backend
+          rsync -a --exclude='__pycache__/' --exclude='*.pyc' "$SOURCE/" backend/
+          rm -rf "$TMP_DIR"
+
+      - name: Install backend test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+
+      - name: Run backend regression tests
+        working-directory: backend
+        run: python -m pytest -q
+
+      - name: Verify paper-only health configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q '"version": "7.5.3-alpha1"' backend/app/main.py
+          grep -q '"real_orders_enabled": False' backend/app/main.py
+          echo "V7.5.3 paper-only backend checks passed."
+
+      - name: Commit tested backend update
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend
+          if git diff --cached --quiet; then
+            echo "No backend changes to commit."
+            exit 0
+          fi
+          git commit -m "Upgrade paper-only backend to V7.5.3"
+          git push
