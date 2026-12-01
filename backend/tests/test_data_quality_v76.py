@@ -12,9 +12,9 @@ def sample_rows():
     ]
 
 
-def test_v76_health_version_is_paper_only():
+def test_v77_health_version_is_paper_only():
     body = client.get("/api/health").json()
-    assert body["version"] == "7.6.0-alpha1"
+    assert body["version"] == "7.7.0-alpha1"
     assert body["mode"] == "EDUCATIONAL_PAPER_ONLY"
     assert body["real_orders_enabled"] is False
 
