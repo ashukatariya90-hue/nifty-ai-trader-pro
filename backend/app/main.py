@@ -9,6 +9,7 @@ from .setup_levels import build_setup_levels
 from .historical_validation import validate_ohlcv_rows
 from .data_quality import assess_dataset_quality
 from .research_dashboard import build_research_dashboard
+from .technical_summary import build_technical_summary
 from .walk_forward import evaluate_walk_forward
 from .historical_research import analyze_historical_csv as run_historical_csv_research
 import csv
@@ -27,7 +28,7 @@ from .providers.stream_manager import MarketStreamManager
 from .providers.contracts import parse_tick
 from .providers.nse_mcp import discover_tools, call_readonly_tool
 
-app = FastAPI(title="NIFTY AI TRADER PRO — Read-only Market Intelligence", version="7.7.0-alpha1")
+app = FastAPI(title="NIFTY AI TRADER PRO — Read-only Market Intelligence", version="7.8.0-alpha1")
 ledger = PaperLedger(500000)
 market_provider = AuthorizedFeedAdapter()
 angel_one_provider = AngelOneMarketDataAdapter()
@@ -59,6 +60,12 @@ class DataQualityRequest(BaseModel):
 
 
 class ResearchDashboardRequest(BaseModel):
+    rows: list[dict] = Field(min_length=2, max_length=20000)
+    interval_seconds: int | None = Field(default=None, gt=0)
+    dataset_label: str | None = Field(default=None, max_length=100)
+
+
+class TechnicalSummaryRequest(BaseModel):
     rows: list[dict] = Field(min_length=2, max_length=20000)
     interval_seconds: int | None = Field(default=None, gt=0)
     dataset_label: str | None = Field(default=None, max_length=100)
@@ -286,6 +293,19 @@ async def research_data_quality(data: DataQualityRequest):
     """Read-only structure and completeness diagnostics; provenance is never authenticated."""
     try:
         return assess_dataset_quality(
+            data.rows,
+            interval_seconds=data.interval_seconds,
+            dataset_label=data.dataset_label,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/research/technical-summary")
+async def research_technical_summary(data: TechnicalSummaryRequest):
+    """Return descriptive EMA/RSI/MACD/ATR statistics for supplied historical OHLC rows."""
+    try:
+        return build_technical_summary(
             data.rows,
             interval_seconds=data.interval_seconds,
             dataset_label=data.dataset_label,
