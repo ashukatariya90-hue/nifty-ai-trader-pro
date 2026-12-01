@@ -19,7 +19,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ZIP_FILE="NIFTY_AI_TRADER_PRO_V7_7_BACKEND_PATCH_FIXED2.zip"
+          ZIP_FILE="NIFTY_AI_TRADER_PRO_V7_7_BACKEND_PATCH_FIXED3.zip"
           test -f "$ZIP_FILE"
           unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/v77"
           cp "$RUNNER_TEMP/v77/backend/app/research_dashboard.py" backend/app/
