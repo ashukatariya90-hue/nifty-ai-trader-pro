@@ -10,6 +10,7 @@ from .historical_validation import validate_ohlcv_rows
 from .data_quality import assess_dataset_quality
 from .research_dashboard import build_research_dashboard
 from .technical_summary import build_technical_summary
+from .candlestick_patterns import analyze_candlestick_timeframes
 from .walk_forward import evaluate_walk_forward
 from .historical_research import analyze_historical_csv as run_historical_csv_research
 import csv
@@ -80,6 +81,12 @@ class TechnicalSummaryRequest(BaseModel):
     rows: list[dict] = Field(min_length=2, max_length=20000)
     interval_seconds: int | None = Field(default=None, gt=0)
     dataset_label: str | None = Field(default=None, max_length=100)
+
+
+class CandlestickPatternRequest(BaseModel):
+    rows: list[dict] = Field(min_length=3, max_length=20000)
+    base_interval_seconds: int = Field(gt=0)
+    timeframes: list[str] | None = None
 
 
 class WalkForwardRequest(BaseModel):
@@ -403,6 +410,19 @@ async def research_technical_summary(data: TechnicalSummaryRequest):
             data.rows,
             interval_seconds=data.interval_seconds,
             dataset_label=data.dataset_label
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/research/candlestick-patterns")
+async def research_candlestick_patterns(data: CandlestickPatternRequest):
+    """Detect descriptive patterns across completed, properly aggregated candle intervals."""
+    try:
+        return analyze_candlestick_timeframes(
+            data.rows,
+            base_interval_seconds=data.base_interval_seconds,
+            requested_timeframes=data.timeframes
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
