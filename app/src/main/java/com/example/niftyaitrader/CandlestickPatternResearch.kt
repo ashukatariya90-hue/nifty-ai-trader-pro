@@ -1,4 +1,3 @@
-
 package com.example.niftyaitrader
 
 import android.os.Handler
