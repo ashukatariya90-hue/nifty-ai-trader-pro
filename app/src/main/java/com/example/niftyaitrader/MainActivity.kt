@@ -287,11 +287,59 @@ Full response: $raw"""
                             } catch(e:Exception) {
                                 bodyText = e.message ?: "Network error"
                             }
-                            Handler(Looper.getMainLooper()).post {
-                                csvResearchResult = bodyText
-                                csvResearchStatus = state
-                                csvResearchBusy = false
-                            }
+                            
+Handler(Looper.getMainLooper()).post {
+    csvResearchResult = bodyText
+    csvResearchStatus = state
+
+    if (state.startsWith("RESEARCH COMPLETE")) {
+        runCatching {
+            val rawJson = bodyText
+                .substringAfter("Full response: ")
+                .trim()
+
+            val parsed = JSONObject(rawJson)
+
+            multiFactorJson =
+                parsed.optJSONObject("multi_factor")?.toString().orEmpty()
+
+            datasetValidationJson =
+                parsed.optJSONObject("dataset_validation")?.toString().orEmpty()
+
+            walkForwardJson =
+                parsed.optJSONObject("walk_forward")?.toString().orEmpty()
+
+            researchStatus = if (
+                multiFactorJson.isNotBlank() ||
+                datasetValidationJson.isNotBlank() ||
+                walkForwardJson.isNotBlank()
+            ) {
+                "COMPLETED • HISTORICAL CSV"
+            } else {
+                "RESPONSE FIELDS UNAVAILABLE"
+            }
+        }.onFailure {
+            researchStatus = "RESPONSE PARSE FAILED"
+        }
+    } else {
+        researchStatus = state
+    }
+
+    csvResearchBusy = false
+}
+```
+
+This uses the actual backend response rather than inventing dashboard values.
+
+## Your next action
+
+Commit these changes with the message:
+
+`Connect V8.4 candlestick and research dashboard`
+
+**Please send me a screenshot after Step 1 and Step 2 are committed.** Then we'll create the V8.5 APK workflow and test the chart and CSV research integration.
+
+The app will remain educational and paper-only; synthetic sample data will never be presented as live NIFTY data.
                         }.start()
                     },
                     enabled = !csvResearchBusy && apiBaseUrl.isNotBlank() && importedCsv.isNotBlank(),
@@ -371,13 +419,26 @@ Full response: $raw"""
             }
         }
                         item {
-            ResearchDashboardV83(
-                multiFactorJson = multiFactorJson,
-                validationJson = datasetValidationJson,
-                walkForwardJson = walkForwardJson,
-                researchStatus = researchStatus
-            )
+    CandlestickPatternResearch(
+        csvText = importedCsv,
+        apiBaseUrl = apiBaseUrl,
+        onResult = { patternJson ->
+            if (patternJson.isNotBlank()) {
+                historicalCandlesJson = patternJson
+            }
         }
+    )
+}
+
+item {
+    ResearchDashboardV83(
+        multiFactorJson = multiFactorJson,
+        validationJson = datasetValidationJson,
+        walkForwardJson = walkForwardJson,
+        researchStatus = researchStatus
+    )
+}
+
         item {
             PanelCard {
                 Text("LATEST VERIFIED MARKET EVENT",fontSize=15.sp,fontWeight=FontWeight.Bold)
