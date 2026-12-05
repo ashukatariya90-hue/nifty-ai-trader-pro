@@ -2,10 +2,13 @@ package com.example.niftyaitrader
 
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,9 +42,14 @@ internal fun CandlestickPatternResearch(
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("WAITING FOR HISTORICAL CSV OR SAMPLE") }
     var result by remember { mutableStateOf("") }
-    var rows by remember(csvText) { mutableStateOf(parsePatternCsv(csvText)) }
+    var rows by remember(csvText) {
+        mutableStateOf(parsePatternCsv(csvText))
+    }
     var dataSource by remember(csvText) {
-        mutableStateOf(if (csvText.isBlank()) "NO DATA LOADED" else "USER-IMPORTED CSV")
+        mutableStateOf(
+            if (csvText.isBlank()) "NO DATA LOADED"
+            else "USER-IMPORTED CSV"
+        )
     }
 
     val muted = Color(0xFF9AABC7)
@@ -51,32 +59,47 @@ internal fun CandlestickPatternResearch(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF121C2E))
+        colors = CardDefaults.cardColors(
+            containerColor = Color(0xFF121C2E)
+        )
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Text(
-                "V8.1 CANDLESTICK PATTERN RESEARCH",
+                "V8.2 VISUAL CANDLESTICK RESEARCH",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White
             )
 
             Text(
-                "COMPLETED CANDLES • EDUCATIONAL • READ-ONLY",
+                "VISUAL CHART • EDUCATIONAL • READ-ONLY",
                 color = amber,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
 
-            Text("CSV rows parsed: ${rows.size}", color = muted, fontSize = 11.sp)
-            Text("Data source: $dataSource", color = amber, fontSize = 10.sp)
+            Text(
+                "Candles loaded: ${rows.size}",
+                color = muted,
+                fontSize = 11.sp
+            )
+
+            Text(
+                "Data source: $dataSource",
+                color = amber,
+                fontSize = 10.sp
+            )
 
             Button(
                 onClick = {
-                    if (busy || apiBaseUrl.isBlank()) return@Button
+                    if (busy || apiBaseUrl.isBlank()) {
+                        return@Button
+                    }
 
                     busy = true
                     status = "LOADING AUTOMATIC EDUCATIONAL SAMPLE"
@@ -90,16 +113,21 @@ internal fun CandlestickPatternResearch(
                             val connection = (
                                 URL(
                                     apiBaseUrl.trimEnd('/') +
-                                    "/api/simulation/historical-sample?count=120"
+                                        "/api/simulation/historical-sample?count=120"
                                 ).openConnection() as HttpURLConnection
                             )
 
                             connection.requestMethod = "GET"
                             connection.connectTimeout = 15000
                             connection.readTimeout = 30000
-                            connection.setRequestProperty("Accept", "application/json")
+
+                            connection.setRequestProperty(
+                                "Accept",
+                                "application/json"
+                            )
 
                             val code = connection.responseCode
+
                             val stream = if (code in 200..299) {
                                 connection.inputStream
                             } else {
@@ -116,46 +144,74 @@ internal fun CandlestickPatternResearch(
                                 error = "HTTP $code: $raw"
                             } else {
                                 val root = JSONObject(raw)
-                                val candles = root.optJSONArray("candles") ?: JSONArray()
 
-                                loaded = (0 until candles.length()).mapNotNull { i ->
-                                    val c = candles.optJSONObject(i)
-                                        ?: return@mapNotNull null
+                                val candles =
+                                    root.optJSONArray("candles")
+                                        ?: JSONArray()
 
-                                    val timestamp =
-                                        parsePatternTimestamp(c.optString("date"))
+                                loaded = (0 until candles.length())
+                                    .mapNotNull { i ->
+                                        val c = candles.optJSONObject(i)
                                             ?: return@mapNotNull null
 
-                                    val o = c.optDouble("open", Double.NaN)
-                                    val h = c.optDouble("high", Double.NaN)
-                                    val l = c.optDouble("low", Double.NaN)
-                                    val close = c.optDouble("close", Double.NaN)
+                                        val timestamp =
+                                            parsePatternTimestamp(
+                                                c.optString("date")
+                                            ) ?: return@mapNotNull null
 
-                                    val volume =
-                                        if (c.has("volume") && !c.isNull("volume"))
-                                            c.optDouble("volume")
-                                        else null
-
-                                    if (
-                                        !o.isFinite() ||
-                                        !h.isFinite() ||
-                                        !l.isFinite() ||
-                                        !close.isFinite() ||
-                                        o <= 0 ||
-                                        h < maxOf(o, close) ||
-                                        l > minOf(o, close) ||
-                                        h < l
-                                    ) {
-                                        null
-                                    } else {
-                                        PatternCsvRow(
-                                            timestamp, o, h, l, close, volume
+                                        val o = c.optDouble(
+                                            "open",
+                                            Double.NaN
                                         )
+                                        val h = c.optDouble(
+                                            "high",
+                                            Double.NaN
+                                        )
+                                        val l = c.optDouble(
+                                            "low",
+                                            Double.NaN
+                                        )
+                                        val close = c.optDouble(
+                                            "close",
+                                            Double.NaN
+                                        )
+
+                                        val volume =
+                                            if (
+                                                c.has("volume") &&
+                                                !c.isNull("volume")
+                                            ) {
+                                                c.optDouble("volume")
+                                            } else {
+                                                null
+                                            }
+
+                                        if (
+                                            !o.isFinite() ||
+                                            !h.isFinite() ||
+                                            !l.isFinite() ||
+                                            !close.isFinite() ||
+                                            o <= 0 ||
+                                            h < maxOf(o, close) ||
+                                            l > minOf(o, close) ||
+                                            h < l
+                                        ) {
+                                            null
+                                        } else {
+                                            PatternCsvRow(
+                                                timestamp,
+                                                o,
+                                                h,
+                                                l,
+                                                close,
+                                                volume
+                                            )
+                                        }
                                     }
-                                }
 
                                 if (loaded.size < 3) {
-                                    error = "Backend returned too few valid candles."
+                                    error =
+                                        "Backend returned too few valid candles."
                                 }
                             }
                         } catch (e: Exception) {
@@ -165,10 +221,13 @@ internal fun CandlestickPatternResearch(
                         Handler(Looper.getMainLooper()).post {
                             if (error.isBlank()) {
                                 rows = loaded
+
                                 dataSource =
                                     "SYNTHETIC EDUCATIONAL SAMPLE • NOT LIVE NIFTY"
+
                                 status =
                                     "SAMPLE LOADED • ${loaded.size} CANDLES • 5m BASE"
+
                                 baseInterval = "300"
                             } else {
                                 status = "SAMPLE LOAD FAILED"
@@ -215,20 +274,34 @@ internal fun CandlestickPatternResearch(
                 ).forEach { (seconds, label) ->
                     FilterChip(
                         selected = baseInterval == seconds,
-                        onClick = { baseInterval = seconds },
-                        label = { Text(label, fontSize = 10.sp) },
+                        onClick = {
+                            baseInterval = seconds
+                            result = ""
+                        },
+                        label = {
+                            Text(label, fontSize = 10.sp)
+                        },
                         modifier = Modifier.weight(1f),
                         enabled = !busy
                     )
                 }
             }
 
-            Text("Scan status: $status", color = muted, fontSize = 11.sp)
+            Text(
+                "Scan status: $status",
+                color = muted,
+                fontSize = 11.sp
+            )
 
             Button(
                 onClick = {
-                    if (busy || rows.size < 3 || apiBaseUrl.isBlank())
+                    if (
+                        busy ||
+                        rows.size < 3 ||
+                        apiBaseUrl.isBlank()
+                    ) {
                         return@Button
+                    }
 
                     busy = true
                     status = "ANALYSING"
@@ -265,15 +338,19 @@ internal fun CandlestickPatternResearch(
                                     "timeframes",
                                     JSONArray(
                                         listOf(
-                                            "1m", "5m", "10m",
-                                            "15m", "30m", "60m"
+                                            "1m",
+                                            "5m",
+                                            "10m",
+                                            "15m",
+                                            "30m",
+                                            "60m"
                                         )
                                     )
                                 )
 
                             val connection = URL(
                                 apiBaseUrl.trimEnd('/') +
-                                "/api/research/candlestick-patterns"
+                                    "/api/research/candlestick-patterns"
                             ).openConnection() as HttpURLConnection
 
                             connection.requestMethod = "POST"
@@ -293,7 +370,8 @@ internal fun CandlestickPatternResearch(
 
                             connection.outputStream.use {
                                 it.write(
-                                    request.toString().toByteArray(Charsets.UTF_8)
+                                    request.toString()
+                                        .toByteArray(Charsets.UTF_8)
                                 )
                             }
 
@@ -331,24 +409,17 @@ internal fun CandlestickPatternResearch(
                                     selected?.optJSONArray("patterns")
                                         ?: JSONArray()
 
-                                root.put(
-                                    "chart_highlight_latest",
-                                    patterns.length() > 0
-                                )
-
-                                root.put(
-                                    "chart_highlight_timeframe",
-                                    selectedTf
-                                )
-
                                 output = root.toString()
 
                                 newStatus =
-                                    if (patterns.length() > 0)
+                                    if (patterns.length() > 0) {
                                         "PATTERNS FOUND (${patterns.length()})"
-                                    else
-                                        selected?.optString("status", "NO RESULT")
-                                            ?: "NO RESULT"
+                                    } else {
+                                        selected?.optString(
+                                            "status",
+                                            "NO RESULT"
+                                        ) ?: "NO RESULT"
+                                    }
                             } else {
                                 output = "HTTP $http\n$raw"
                                 newStatus = "HTTP $http"
@@ -362,14 +433,18 @@ internal fun CandlestickPatternResearch(
                             status = newStatus
 
                             onResult(
-                                output.takeIf { it.startsWith("{") } ?: ""
+                                output.takeIf {
+                                    it.startsWith("{")
+                                } ?: ""
                             )
 
                             busy = false
                         }
                     }.start()
                 },
-                enabled = !busy && rows.size >= 3 && apiBaseUrl.isNotBlank(),
+                enabled = !busy &&
+                    rows.size >= 3 &&
+                    apiBaseUrl.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -388,86 +463,166 @@ internal fun CandlestickPatternResearch(
 
             if (result.isNotBlank()) {
                 val root = remember(result) {
-                    runCatching { JSONObject(result) }.getOrNull()
+                    runCatching {
+                        JSONObject(result)
+                    }.getOrNull()
                 }
 
                 if (root == null) {
-                    Text(result, color = red, fontSize = 11.sp)
+                    Text(
+                        result,
+                        color = red,
+                        fontSize = 11.sp
+                    )
                 } else {
+                    val chartTimeframe = when (baseInterval) {
+                        "60" -> "1m"
+                        "300" -> "5m"
+                        "600" -> "10m"
+                        "900" -> "15m"
+                        "1800" -> "30m"
+                        else -> "60m"
+                    }
+
+                    val chartView = root
+                        .optJSONObject("timeframes")
+                        ?.optJSONObject(chartTimeframe)
+
+                    val chartPatterns =
+                        chartView?.optJSONArray("patterns")
+                            ?: JSONArray()
+
+                    val markerCandles =
+                        (0 until chartPatterns.length())
+                            .mapNotNull {
+                                chartPatterns.optJSONObject(it)
+                                    ?.optInt("candles")
+                            }
+                            .maxOrNull() ?: 0
+
+                    val markerNames =
+                        (0 until chartPatterns.length())
+                            .mapNotNull {
+                                chartPatterns.optJSONObject(it)
+                                    ?.optString("name")
+                            }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .joinToString(" • ")
+
+                    Text(
+                        "V8.2 VISUAL CANDLESTICK CHART",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+
+                    Text(
+                        "Last ${minOf(rows.size, 60)} base candles • $chartTimeframe pattern window",
+                        color = muted,
+                        fontSize = 10.sp
+                    )
+
+                    PatternCandlestickChart(
+                        rows = rows,
+                        markerCount = markerCandles,
+                        markerLabel = markerNames.ifBlank {
+                            "No latest pattern marker"
+                        }
+                    )
+
+                    Text(
+                        if (markerCandles > 0) {
+                            "Amber dots mark the latest detected pattern window only; they are not entry/exit signals."
+                        } else {
+                            "No latest pattern marker for this timeframe."
+                        },
+                        color = amber,
+                        fontSize = 10.sp
+                    )
+
                     val views = root.optJSONObject("timeframes")
 
-                    listOf("1m", "5m", "10m", "15m", "30m", "60m")
-                        .forEach { tf ->
-                            val view = views?.optJSONObject(tf)
-                                ?: return@forEach
+                    listOf(
+                        "1m",
+                        "5m",
+                        "10m",
+                        "15m",
+                        "30m",
+                        "60m"
+                    ).forEach { tf ->
+                        val view = views?.optJSONObject(tf)
+                            ?: return@forEach
 
-                            Text(
-                                "$tf • ${view.optString("status")} • " +
+                        Text(
+                            "$tf • ${view.optString("status")} • " +
                                 "${view.optInt("candles_analyzed")} completed candles",
-                                color = green,
-                                fontWeight = FontWeight.Bold,
+                            color = green,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+
+                        val patterns =
+                            view.optJSONArray("patterns") ?: JSONArray()
+
+                        if (patterns.length() == 0) {
+                            Text(
+                                "No pattern detected in this timeframe.",
+                                color = muted,
                                 fontSize = 11.sp
                             )
+                        } else {
+                            for (i in 0 until patterns.length()) {
+                                val p = patterns.optJSONObject(i)
+                                    ?: continue
 
-                            val patterns =
-                                view.optJSONArray("patterns") ?: JSONArray()
+                                val bias = p.optString("bias")
 
-                            if (patterns.length() == 0) {
-                                Text(
-                                    "No pattern detected in this timeframe.",
-                                    color = muted,
-                                    fontSize = 11.sp
-                                )
-                            } else {
-                                for (i in 0 until patterns.length()) {
-                                    val p = patterns.optJSONObject(i)
-                                        ?: continue
+                                val tint = when (bias) {
+                                    "POTENTIALLY_BULLISH" -> green
+                                    "POTENTIALLY_BEARISH" -> red
+                                    else -> amber
+                                }
 
-                                    val bias = p.optString("bias")
-
-                                    val tint = when (bias) {
-                                        "POTENTIALLY_BULLISH" -> green
-                                        "POTENTIALLY_BEARISH" -> red
-                                        else -> amber
-                                    }
-
-                                    Surface(
-                                        color = tint.copy(alpha = .12f),
-                                        shape = MaterialTheme.shapes.small
+                                Surface(
+                                    color = tint.copy(alpha = .12f),
+                                    shape = MaterialTheme.shapes.small
+                                ) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(9.dp)
                                     ) {
-                                        Column(
-                                            Modifier.fillMaxWidth().padding(9.dp)
-                                        ) {
-                                            Text(
-                                                p.optString("name"),
-                                                color = tint,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp
-                                            )
+                                        Text(
+                                            p.optString("name"),
+                                            color = tint,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
 
-                                            Text(
-                                                "${p.optString("status")} • " +
+                                        Text(
+                                            "${p.optString("status")} • " +
                                                 "${p.optString("bias")} • " +
                                                 "${p.optInt("candles")} candle(s)",
-                                                color = muted,
-                                                fontSize = 10.sp
-                                            )
+                                            color = muted,
+                                            fontSize = 10.sp
+                                        )
 
-                                            Text(
-                                                p.optString("explanation"),
-                                                color = muted,
-                                                fontSize = 11.sp
-                                            )
-                                        }
+                                        Text(
+                                            p.optString("explanation"),
+                                            color = muted,
+                                            fontSize = 11.sp
+                                        )
                                     }
                                 }
                             }
                         }
+                    }
 
                     Text(
                         "Source authenticity: " +
-                        "${root.optString("source_authenticity", "NOT VERIFIED")}. " +
-                        "These are descriptions, not predictions or trade instructions.",
+                            "${root.optString("source_authenticity", "NOT VERIFIED")}. " +
+                            "These are descriptions, not predictions or trade instructions.",
                         color = amber,
                         fontSize = 10.sp
                     )
@@ -483,7 +638,191 @@ internal fun CandlestickPatternResearch(
     }
 }
 
-private fun parsePatternCsv(raw: String): List<PatternCsvRow> {
+@Composable
+private fun PatternCandlestickChart(
+    rows: List<PatternCsvRow>,
+    markerCount: Int,
+    markerLabel: String
+) {
+    val visible = rows.takeLast(60)
+
+    val muted = Color(0xFF9AABC7)
+    val up = Color(0xFF63D6B0)
+    val down = Color(0xFFFF7777)
+    val marker = Color(0xFFFFC76B)
+
+    if (visible.isEmpty()) {
+        Text(
+            "No candles available for chart.",
+            color = muted,
+            fontSize = 11.sp
+        )
+        return
+    }
+
+    val highest = visible.maxOf { it.high }
+    val lowest = visible.minOf { it.low }
+    val span = (highest - lowest).coerceAtLeast(0.0000001)
+    val latest = visible.last()
+
+    Text(
+        "Latest close: ${"%.2f".format(Locale.US, latest.close)} • " +
+            "High: ${"%.2f".format(Locale.US, highest)} • " +
+            "Low: ${"%.2f".format(Locale.US, lowest)}",
+        color = muted,
+        fontSize = 10.sp
+    )
+
+    if (markerLabel.isNotBlank()) {
+        Text(
+            "Latest detected: $markerLabel",
+            color = marker,
+            fontSize = 10.sp
+        )
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(220.dp)
+    ) {
+        val left = 8f
+        val right = size.width - 8f
+        val top = 12f
+        val bottom = size.height - 12f
+
+        val plotHeight = (bottom - top).coerceAtLeast(1f)
+        val plotWidth = (right - left).coerceAtLeast(1f)
+        val step = plotWidth / visible.size.toFloat()
+
+        val bodyWidth = (step * 0.58f)
+            .coerceAtLeast(2f)
+            .coerceAtMost(9f)
+
+        fun y(price: Double): Float {
+            return bottom -
+                (((price - lowest) / span).toFloat() * plotHeight)
+        }
+
+        for (line in 0..4) {
+            val gy = top + plotHeight * line / 4f
+
+            drawLine(
+                color = muted.copy(alpha = 0.22f),
+                start = Offset(left, gy),
+                end = Offset(right, gy),
+                strokeWidth = 1f
+            )
+        }
+
+        visible.forEachIndexed { index, candle ->
+            val x = left + step * (index + 0.5f)
+
+            val color =
+                if (candle.close >= candle.open) up else down
+
+            val highY = y(candle.high)
+            val lowY = y(candle.low)
+            val openY = y(candle.open)
+            val closeY = y(candle.close)
+
+            // Candle wick
+            drawLine(
+                color = color,
+                start = Offset(x, highY),
+                end = Offset(x, lowY),
+                strokeWidth = 1.5f
+            )
+
+            // Candle body
+            val bodyTop = minOf(openY, closeY)
+
+            val bodyHeight =
+                kotlin.math.abs(closeY - openY)
+                    .coerceAtLeast(2f)
+
+            drawRect(
+                color = color,
+                topLeft = Offset(
+                    x - bodyWidth / 2f,
+                    bodyTop
+                ),
+                size = Size(
+                    bodyWidth,
+                    bodyHeight
+                )
+            )
+
+            // Amber marker on the latest pattern window
+            val markerBars = markerCount.coerceIn(0, 3)
+
+            if (
+                markerBars > 0 &&
+                index >= visible.size - markerBars
+            ) {
+                drawCircle(
+                    color = marker,
+                    radius = 3.5f,
+                    center = Offset(
+                        x,
+                        (highY - 7f).coerceAtLeast(top + 3f)
+                    )
+                )
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Canvas(Modifier.size(9.dp)) {
+                drawCircle(
+                    up,
+                    radius = size.minDimension / 2f
+                )
+            }
+            Text(
+                "Up candle",
+                color = muted,
+                fontSize = 9.sp
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Canvas(Modifier.size(9.dp)) {
+                drawCircle(
+                    down,
+                    radius = size.minDimension / 2f
+                )
+            }
+            Text(
+                "Down candle",
+                color = muted,
+                fontSize = 9.sp
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Canvas(Modifier.size(9.dp)) {
+                drawCircle(
+                    marker,
+                    radius = size.minDimension / 2f
+                )
+            }
+            Text(
+                "Latest pattern window",
+                color = muted,
+                fontSize = 9.sp
+            )
+        }
+    }
+}
+
+private fun parsePatternCsv(
+    raw: String
+): List<PatternCsvRow> {
     if (raw.isBlank()) return emptyList()
 
     val lines = raw.removePrefix("\uFEFF")
@@ -500,16 +839,34 @@ private fun parsePatternCsv(raw: String): List<PatternCsvRow> {
             }.toSet()
 
         h.any {
-            it in setOf("timestamp", "datetime", "date", "indexdate", "tradedate")
+            it in setOf(
+                "timestamp",
+                "datetime",
+                "date",
+                "indexdate",
+                "tradedate"
+            )
         } &&
         h.any {
-            it in setOf("open", "openindexvalue", "openprice")
+            it in setOf(
+                "open",
+                "openindexvalue",
+                "openprice"
+            )
         } &&
         h.any {
-            it in setOf("high", "highindexvalue", "highprice")
+            it in setOf(
+                "high",
+                "highindexvalue",
+                "highprice"
+            )
         } &&
         h.any {
-            it in setOf("low", "lowindexvalue", "lowprice")
+            it in setOf(
+                "low",
+                "lowindexvalue",
+                "lowprice"
+            )
         } &&
         h.any {
             it in setOf(
@@ -531,47 +888,104 @@ private fun parsePatternCsv(raw: String): List<PatternCsvRow> {
     fun col(names: Set<String>) =
         headers.indexOfFirst { it in names }
 
-    val ti = col(setOf("timestamp", "datetime", "date", "indexdate", "tradedate"))
-    val oi = col(setOf("open", "openindexvalue", "openprice"))
-    val hi = col(setOf("high", "highindexvalue", "highprice"))
-    val li = col(setOf("low", "lowindexvalue", "lowprice"))
-    val ci = col(setOf("close", "closingindexvalue", "closeindexvalue", "closingprice"))
-    val vi = col(setOf("volume", "totaltradedvolume", "tradedvolume"))
+    val ti = col(
+        setOf(
+            "timestamp",
+            "datetime",
+            "date",
+            "indexdate",
+            "tradedate"
+        )
+    )
+
+    val oi = col(
+        setOf("open", "openindexvalue", "openprice")
+    )
+
+    val hi = col(
+        setOf("high", "highindexvalue", "highprice")
+    )
+
+    val li = col(
+        setOf("low", "lowindexvalue", "lowprice")
+    )
+
+    val ci = col(
+        setOf(
+            "close",
+            "closingindexvalue",
+            "closeindexvalue",
+            "closingprice"
+        )
+    )
+
+    val vi = col(
+        setOf(
+            "volume",
+            "totaltradedvolume",
+            "tradedvolume"
+        )
+    )
 
     return lines.drop(headerAt + 1).mapNotNull { line ->
-        val p = line.split(",").map { it.trim().trim('"') }
+        val p = line.split(",")
+            .map { it.trim().trim('"') }
 
-        if (listOf(ti, oi, hi, li, ci).any {
+        if (
+            listOf(ti, oi, hi, li, ci).any {
                 it < 0 || it >= p.size
-            }) return@mapNotNull null
+            }
+        ) {
+            return@mapNotNull null
+        }
 
-        val timestamp = parsePatternTimestamp(p[ti])
-            ?: return@mapNotNull null
+        val timestamp =
+            parsePatternTimestamp(p[ti])
+                ?: return@mapNotNull null
 
         val o = p[oi].toDoubleOrNull()
         val h = p[hi].toDoubleOrNull()
         val l = p[li].toDoubleOrNull()
         val c = p[ci].toDoubleOrNull()
 
-        val v = if (vi >= 0 && vi < p.size)
-            p[vi].toDoubleOrNull()
-        else null
+        val v =
+            if (vi >= 0 && vi < p.size) {
+                p[vi].toDoubleOrNull()
+            } else {
+                null
+            }
 
         if (
-            o == null || h == null || l == null || c == null ||
-            !o.isFinite() || !h.isFinite() ||
-            !l.isFinite() || !c.isFinite() ||
-            o <= 0 || h < maxOf(o, c) ||
-            l > minOf(o, c) || h < l
+            o == null ||
+            h == null ||
+            l == null ||
+            c == null ||
+            !o.isFinite() ||
+            !h.isFinite() ||
+            !l.isFinite() ||
+            !c.isFinite() ||
+            o <= 0 ||
+            h < maxOf(o, c) ||
+            l > minOf(o, c) ||
+            h < l
         ) {
             null
         } else {
-            PatternCsvRow(timestamp, o, h, l, c, v)
+            PatternCsvRow(
+                timestamp,
+                o,
+                h,
+                l,
+                c,
+                v
+            )
         }
     }.sortedBy { it.timestamp }.takeLast(20000)
 }
 
-private fun parsePatternTimestamp(value: String): String? {
+private fun parsePatternTimestamp(
+    value: String
+): String? {
     val raw = value.trim()
 
     runCatching {
@@ -592,7 +1006,10 @@ private fun parsePatternTimestamp(value: String): String? {
             "dd/MM/yyyy HH:mm"
         )
     ) {
-        val parser = SimpleDateFormat(format, Locale.ENGLISH).apply {
+        val parser = SimpleDateFormat(
+            format,
+            Locale.ENGLISH
+        ).apply {
             isLenient = false
             timeZone = TimeZone.getTimeZone("UTC")
         }
