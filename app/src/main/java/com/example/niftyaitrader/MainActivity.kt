@@ -370,11 +370,12 @@ Full response: $raw"""
                 Text("Minimum 50 valid OHLCV rows. Date-only daily rows are normalized to UTC midnight for ordering; timezone-naive intraday timestamps are rejected. No missing bars are invented.",color=AMBER,fontSize=11.sp)
             }
         }
-                item {
-            CandlestickPatternResearch(
-                csvText = importedCsv,
-                apiBaseUrl = apiBaseUrl,
-                onResult = { }
+                        item {
+            ResearchDashboardV83(
+                multiFactorJson = multiFactorJson,
+                validationJson = datasetValidationJson,
+                walkForwardJson = walkForwardJson,
+                researchStatus = researchStatus
             )
         }
         item {
