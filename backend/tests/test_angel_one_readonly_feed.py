@@ -55,27 +55,3 @@ def test_status_is_unconfigured_without_secrets(monkeypatch):
     assert result["real_orders_enabled"] is False
     assert "ANGEL_ONE_API_KEY" in result["missing_server_settings"]
 
-def test_publisher_login_url_uses_registered_redirect_and_state(monkeypatch):
-    from urllib.parse import urlparse, parse_qs
-    monkeypatch.setenv("ANGEL_ONE_API_KEY", "test-api-key")
-    monkeypatch.setenv("ANGEL_ONE_CLIENT_CODE", "TESTCLIENT")
-    monkeypatch.setenv("ANGEL_ONE_REDIRECT_URL", "https://nifty-ai-trader-pro.onrender.com")
-    adapter = AngelOneMarketDataAdapter()
-    result = adapter.publisher_login_url()
-    parsed = urlparse(result["login_url"])
-    query = parse_qs(parsed.query)
-    assert parsed.netloc == "smartapi.angelone.in"
-    assert query["api_key"] == ["test-api-key"]
-    assert query["redirect_url"] == ["https://nifty-ai-trader-pro.onrender.com"]
-    assert query["state"] == [adapter._pending_state]
-    assert result["real_orders_enabled"] is False
-
-
-def test_publisher_callback_rejects_invalid_state(monkeypatch):
-    monkeypatch.setenv("ANGEL_ONE_API_KEY", "test-api-key")
-    monkeypatch.setenv("ANGEL_ONE_CLIENT_CODE", "TESTCLIENT")
-    monkeypatch.setenv("ANGEL_ONE_REDIRECT_URL", "https://nifty-ai-trader-pro.onrender.com")
-    adapter = AngelOneMarketDataAdapter()
-    adapter.publisher_login_url()
-    with pytest.raises(ValueError, match="state"):
-        asyncio.run(adapter.accept_publisher_callback("jwt", "feed", "wrong-state"))

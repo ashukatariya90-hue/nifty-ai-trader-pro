@@ -44,10 +44,11 @@ class AngelOneMarketDataAdapter:
         return {
             "api_key": os.getenv("ANGEL_ONE_API_KEY", "").strip(),
             "client_code": os.getenv("ANGEL_ONE_CLIENT_CODE", "").strip(),
-            "redirect_url": os.getenv(
-                "ANGEL_ONE_REDIRECT_URL",
-                "https://nifty-ai-trader-pro.onrender.com"
-            ).strip(),
+            "pin": os.getenv("ANGEL_ONE_PIN", "").strip(),
+            "totp_secret": os.getenv("ANGEL_ONE_TOTP_SECRET", "").replace(" ", "").strip(),
+            "client_local_ip": os.getenv("ANGEL_ONE_CLIENT_LOCAL_IP", "127.0.0.1").strip(),
+            "client_public_ip": os.getenv("ANGEL_ONE_CLIENT_PUBLIC_IP", "0.0.0.0").strip(),
+            "mac_address": os.getenv("ANGEL_ONE_MAC_ADDRESS", "00:00:00:00:00:00").strip(),
             "nifty_token": os.getenv("ANGEL_ONE_NIFTY_TOKEN", NIFTY_50_TOKEN).strip(),
         }
 
@@ -56,54 +57,56 @@ class AngelOneMarketDataAdapter:
         required = {
             "ANGEL_ONE_API_KEY": s["api_key"],
             "ANGEL_ONE_CLIENT_CODE": s["client_code"],
-            "ANGEL_ONE_REDIRECT_URL": s["redirect_url"],
+            "ANGEL_ONE_PIN": s["pin"],
+            "ANGEL_ONE_TOTP_SECRET": s["totp_secret"],
         }
         return [name for name, value in required.items() if not value]
 
-    def publisher_login_url(self) -> dict:
+    async def _authenticate(self):
+        """Create a SmartAPI session using server-side PIN + TOTP; never expose tokens."""
+        import httpx
+        import pyotp
+
         s = self._settings()
-        missing = self._missing_settings()
-        if missing:
-            raise RuntimeError("Missing server settings: " + ", ".join(missing))
-        self._pending_state = secrets.token_urlsafe(24)
-        self._state_created_at = time.time()
-        query = urlencode({
-            "api_key": s["api_key"],
-            "redirect_url": s["redirect_url"],
-            "state": self._pending_state,
-        })
-        return {
-            "login_url": PUBLISHER_LOGIN_URL + "?" + query,
-            "redirect_url": s["redirect_url"],
-            "expires_in_seconds": 600,
-            "read_only": True,
-            "real_orders_enabled": False,
+        if self._missing_settings():
+            raise RuntimeError("Angel One PIN and TOTP secret are not configured on the server.")
+        totp_code = pyotp.TOTP(s["totp_secret"]).now()
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "X-UserType": "USER",
+            "X-SourceID": "WEB",
+            "X-ClientLocalIP": s["client_local_ip"],
+            "X-ClientPublicIP": s["client_public_ip"],
+            "X-MACAddress": s["mac_address"],
+            "X-PrivateKey": s["api_key"],
         }
-
-    async def accept_publisher_callback(self, auth_token: str, feed_token: str, state: str):
-        if not self._pending_state or not self._state_created_at:
-            raise ValueError("No pending Angel One login was initiated by this backend.")
-        if time.time() - self._state_created_at > 600:
-            self._pending_state = None
-            self._state_created_at = None
-            raise ValueError("Angel One login state expired. Start login again.")
-        if not secrets.compare_digest(state or "", self._pending_state):
-            raise ValueError("Angel One login state did not match.")
-        if not auth_token or not feed_token:
-            raise ValueError("Angel One callback did not include both session tokens.")
-        if len(auth_token) > 8192 or len(feed_token) > 8192:
-            raise ValueError("Angel One callback token length is invalid.")
-
-        self._pending_state = None
-        self._state_created_at = None
+        payload = {"clientcode": s["client_code"], "password": s["pin"], "totp": totp_code}
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                "https://apiconnect.angelone.in/rest/auth/angelbroking/user/v1/loginByPassword",
+                json=payload,
+                headers=headers,
+            )
+        try:
+            result = response.json()
+        except ValueError:
+            raise RuntimeError(f"Angel One authentication returned HTTP {response.status_code} with a non-JSON response.")
+        if response.status_code >= 400 or not result.get("status") or not isinstance(result.get("data"), dict):
+            message = str(result.get("message") or result.get("errorcode") or "Authentication rejected")
+            raise RuntimeError(f"Angel One authentication failed: {message[:180]}")
+        data = result["data"]
+        jwt_token = data.get("jwtToken")
+        feed_token = data.get("feedToken")
+        if not jwt_token or not feed_token:
+            raise RuntimeError("Angel One authentication response did not contain the required session tokens.")
         self._session = {
-            "jwt": auth_token,
+            "jwt": jwt_token,
             "feed": feed_token,
-            "api_key": self._settings()["api_key"],
-            "client_code": self._settings()["client_code"],
-            "nifty_token": self._settings()["nifty_token"],
+            "api_key": s["api_key"],
+            "client_code": s["client_code"],
+            "nifty_token": s["nifty_token"],
         }
-        await self._restart_stream()
 
     async def _restart_stream(self):
         old_task, self._task = self._task, None
@@ -126,6 +129,14 @@ class AngelOneMarketDataAdapter:
         """
         self._started = False
         self._connected = False
+        if self._missing_settings():
+            return await self.status()
+        try:
+            await self._authenticate()
+            await self._restart_stream()
+        except Exception as exc:
+            self._connected = False
+            self._last_error = str(exc)[:180]
         return await self.status()
 
     async def disconnect(self):
@@ -255,8 +266,8 @@ class AngelOneMarketDataAdapter:
             "provider": self.provider,
             "connected": self._connected,
             "configured": configured,
-            "mode": "LIVE_READ_ONLY" if self._connected else "AUTHORIZATION_REQUIRED" if configured and not self._session else "OFFLINE_NOT_CONFIGURED" if not configured else "CONNECTING",
-            "authorization_required": configured and self._session is None,
+            "mode": "LIVE_READ_ONLY" if self._connected else "AUTHENTICATION_REQUIRED" if not configured else "CONNECTING",
+            "authorization_required": not configured,
             "read_only": True,
             "real_orders_enabled": False,
             "subscribed_symbols": ["NIFTY"] if self._connected else [],
@@ -264,7 +275,7 @@ class AngelOneMarketDataAdapter:
             "last_event_at": self._last_event_at,
             "last_error": self._last_error,
             "missing_server_settings": missing,
-            "message": "Angel One live feed connected; market data only." if self._connected else "Authorize through the official Angel One login page to start the feed.",
+            "message": "Angel One live feed connected; market data only." if self._connected else "Configure API key, Client ID, PIN and TOTP secret as Render environment variables.",
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
 
