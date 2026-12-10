@@ -6,7 +6,7 @@ on:
     branches: [feature/angelone-readonly-live-feed]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -103,10 +103,21 @@ jobs:
           test -s app/build/outputs/apk/debug/app-debug.apk
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload V9.0 APK
+      - name: Upload V9.1 APK
         uses: actions/upload-artifact@v4
         with:
           name: NIFTY-AI-TRADER-PRO-V9.1.0-alpha1
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish direct APK download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v9.1.0-alpha1
+          target_commitish: ${{ github.sha }}
+          name: NIFTY AI TRADER PRO V9.1.0-alpha1
+          body: "Read-only Angel One live market-data panel. Backend authorization and Render configuration are required before live feed use."
+          prerelease: true
+          files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
