@@ -423,7 +423,7 @@ Handler(Looper.getMainLooper()).post {
 }
 
 item {
-    ResearchDashboardV83(
+    GhostTradeResearch(csvText = importedCsv, apiBaseUrl = apiBaseUrl)\n    ResearchDashboardV83(
         multiFactorJson = multiFactorJson,
         validationJson = datasetValidationJson,
         walkForwardJson = walkForwardJson,

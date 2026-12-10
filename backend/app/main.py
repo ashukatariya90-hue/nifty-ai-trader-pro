@@ -11,6 +11,7 @@ from .data_quality import assess_dataset_quality
 from .research_dashboard import build_research_dashboard
 from .technical_summary import build_technical_summary
 from .candlestick_patterns import analyze_candlestick_timeframes
+from .ghost_trade_research import analyze_ghost_trade_research
 from .walk_forward import evaluate_walk_forward
 from .historical_research import analyze_historical_csv as run_historical_csv_research
 import csv
@@ -424,6 +425,29 @@ async def research_candlestick_patterns(data: CandlestickPatternRequest):
             base_interval_seconds=data.base_interval_seconds,
             requested_timeframes=data.timeframes
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/research/ghost-trade")
+async def research_ghost_trade(csv_text: str = Body(..., media_type="text/csv")):
+    """Analyze caller-supplied OHLCV CSV with an independent GTI-inspired method."""
+    try:
+        reader = csv.DictReader(io.StringIO(csv_text))
+        if not reader.fieldnames:
+            raise ValueError("CSV header row is required")
+        aliases = {name.strip().lower(): name for name in reader.fieldnames}
+        def col(*names):
+            for name in names:
+                if name in aliases: return aliases[name]
+            raise ValueError("CSV requires timestamp/date, open, high, low, close and volume columns")
+        tc, oc, hc, lc, cc, vc = col("timestamp","datetime","date"), col("open"), col("high"), col("low"), col("close"), col("volume")
+        rows = []
+        for row in reader:
+            stamp = (row.get(tc) or "").strip()
+            if not stamp: raise ValueError("every CSV row must contain a timestamp/date")
+            rows.append({"timestamp":stamp,"open":row.get(oc),"high":row.get(hc),"low":row.get(lc),"close":row.get(cc),"volume":row.get(vc)})
+        return analyze_ghost_trade_research(rows)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
