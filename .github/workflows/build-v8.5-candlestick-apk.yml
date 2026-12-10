@@ -1,0 +1,110 @@
+name: Build NIFTY AI TRADER PRO V8.5 Candlestick APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Restore existing signing key
+        uses: actions/cache@v4
+        with:
+          path: .ci/debug.keystore
+          key: nifty-trader-v7-debug-signing-v1
+
+      - name: Verify signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f .ci/debug.keystore
+
+      - name: Configure V8.5 version and signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+
+          s, a = re.subn(
+              r'versionCode\s*=\s*\d+',
+              'versionCode = 79',
+              s, count=1
+          )
+
+          s, b = re.subn(
+              r'versionName\s*=\s*"[^"]+"',
+              'versionName = "8.5.0-alpha1"',
+              s, count=1
+          )
+
+          if a != 1 or b != 1:
+              raise SystemExit("Could not configure V8.5 version")
+
+          if ".ci/debug.keystore" not in s:
+              marker = "    buildFeatures {"
+              signing = '''    signingConfigs {
+                  getByName("debug") {
+                      storeFile = rootProject.file(".ci/debug.keystore")
+                      storePassword = "android"
+                      keyAlias = "androiddebugkey"
+                      keyPassword = "android"
+                  }
+              }
+              buildTypes {
+                  getByName("debug") {
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
+              }
+
+          '''
+              if marker not in s:
+                  raise SystemExit("Gradle insertion point not found")
+              s = s.replace(marker, signing + marker, 1)
+
+          p.write_text(s)
+          print("V8.5 version configured.")
+          PY
+
+      - name: Build Android APK
+        run: |
+          gradle --no-daemon --stacktrace \
+            -PAPI_BASE_URL="https://nifty-ai-trader-pro.onrender.com" \
+            assembleDebug
+
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload V8.5 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NIFTY-AI-TRADER-PRO-V8.5.0-alpha1
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

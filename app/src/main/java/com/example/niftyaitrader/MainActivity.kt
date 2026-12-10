@@ -327,19 +327,11 @@ Handler(Looper.getMainLooper()).post {
 
     csvResearchBusy = false
 }
-```
-
-This uses the actual backend response rather than inventing dashboard values.
-
-## Your next action
-
-Commit these changes with the message:
-
-`Connect V8.4 candlestick and research dashboard`
-
-**Please send me a screenshot after Step 1 and Step 2 are committed.** Then we'll create the V8.5 APK workflow and test the chart and CSV research integration.
-
-The app will remain educational and paper-only; synthetic sample data will never be presented as live NIFTY data.
+                            Handler(Looper.getMainLooper()).post {
+                                csvResearchResult = bodyText
+                                csvResearchStatus = state
+                                csvResearchBusy = false
+                            }
                         }.start()
                     },
                     enabled = !csvResearchBusy && apiBaseUrl.isNotBlank() && importedCsv.isNotBlank(),
