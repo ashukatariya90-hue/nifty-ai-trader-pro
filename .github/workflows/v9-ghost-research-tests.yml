@@ -1,0 +1,33 @@
+name: V9.0 Ghost Trade Research Tests
+
+on:
+  pull_request:
+    paths:
+      - "backend/app/ghost_trade_research.py"
+      - "backend/tests/test_ghost_trade_research_v90.py"
+      - ".github/workflows/v9-ghost-research-tests.yml"
+  push:
+    branches: [feature/v9-ghost-trade-research]
+    paths:
+      - "backend/app/ghost_trade_research.py"
+      - "backend/tests/test_ghost_trade_research_v90.py"
+      - ".github/workflows/v9-ghost-research-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  research-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install pytest
+      - name: Compile backend modules
+        run: python -m py_compile backend/app/ghost_trade_research.py backend/app/main.py
+      - name: Run V9.0 research tests
+        env:
+          PYTHONPATH: backend
+        run: python -m pytest backend/tests/test_ghost_trade_research_v90.py -q
