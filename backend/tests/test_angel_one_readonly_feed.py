@@ -34,6 +34,19 @@ def test_quote_packet_rejects_wrong_exchange():
     with pytest.raises(ValueError,match="exchange"):
         AngelOneMarketDataAdapter.parse_quote_packet(bytes(p))
 
+def test_startup_is_safe_before_publisher_authorization(monkeypatch):
+    monkeypatch.delenv("ANGEL_ONE_API_KEY", raising=False)
+    monkeypatch.delenv("ANGEL_ONE_CLIENT_CODE", raising=False)
+    adapter = AngelOneMarketDataAdapter()
+
+    result = asyncio.run(adapter.start())
+
+    assert result["connected"] is False
+    assert result["real_orders_enabled"] is False
+    assert adapter._task is None
+    assert adapter._started is False
+
+
 def test_status_is_unconfigured_without_secrets(monkeypatch):
     for name in ("ANGEL_ONE_API_KEY","ANGEL_ONE_CLIENT_CODE","ANGEL_ONE_PIN","ANGEL_ONE_TOTP_SECRET","ANGEL_ONE_CLIENT_PUBLIC_IP"):
         monkeypatch.delenv(name,raising=False)
