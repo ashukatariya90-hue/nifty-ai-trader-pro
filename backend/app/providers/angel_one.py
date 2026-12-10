@@ -117,6 +117,17 @@ class AngelOneMarketDataAdapter:
         self._started = True
         self._task = asyncio.create_task(self._run(), name="angel-one-readonly-feed")
 
+    async def start(self):
+        """Initialize the adapter without connecting before publisher authorization.
+
+        Angel One publisher sessions are short-lived and held only in memory.
+        The user must complete the official login flow before a WebSocket task
+        can be started by accept_publisher_callback().
+        """
+        self._started = False
+        self._connected = False
+        return await self.status()
+
     async def disconnect(self):
         self._started = False
         task, self._task = self._task, None
