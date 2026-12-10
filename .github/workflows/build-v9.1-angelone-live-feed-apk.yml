@@ -1,9 +1,9 @@
-name: Build NIFTY AI TRADER PRO V9.1 Angel One Read-only Live Feed APK
+name: Build NIFTY AI TRADER PRO V9.1.1 Angel One Read-only Live Feed APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [feature/angelone-readonly-live-feed]
+    branches: [main]
 
 permissions:
   contents: write
@@ -53,18 +53,18 @@ jobs:
 
           s, a = re.subn(
               r'versionCode\s*=\s*\d+',
-              'versionCode = 81',
+              'versionCode = 82',
               s, count=1
           )
 
           s, b = re.subn(
               r'versionName\s*=\s*"[^"]+"',
-              'versionName = "9.1.0-alpha1"',
+              'versionName = "9.1.1-alpha1"',
               s, count=1
           )
 
           if a != 1 or b != 1:
-              raise SystemExit("Could not configure V9.1 version")
+              raise SystemExit("Could not configure V9.1.1 version")
 
           if ".ci/debug.keystore" not in s:
               marker = "    buildFeatures {"
@@ -88,7 +88,7 @@ jobs:
               s = s.replace(marker, signing + marker, 1)
 
           p.write_text(s)
-          print("V9.1 version configured.")
+          print("V9.1.1 version configured.")
           PY
 
       - name: Build Android APK
@@ -106,7 +106,7 @@ jobs:
       - name: Upload V9.1 APK
         uses: actions/upload-artifact@v4
         with:
-          name: NIFTY-AI-TRADER-PRO-V9.1.0-alpha1
+          name: NIFTY-AI-TRADER-PRO-V9.1.1-alpha1
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
@@ -114,9 +114,9 @@ jobs:
       - name: Publish direct APK download
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v9.1.0-alpha1
+          tag_name: v9.1.1-alpha1
           target_commitish: ${{ github.sha }}
-          name: NIFTY AI TRADER PRO V9.1.0-alpha1
+          name: NIFTY AI TRADER PRO V9.1.1-alpha1
           body: "Read-only Angel One live market-data panel. Backend authorization and Render configuration are required before live feed use."
           prerelease: true
           files: app/build/outputs/apk/debug/app-debug.apk
