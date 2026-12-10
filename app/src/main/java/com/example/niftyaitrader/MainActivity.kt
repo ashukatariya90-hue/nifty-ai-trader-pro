@@ -220,6 +220,9 @@ class MainActivity : ComponentActivity() {
     var replayId by remember { mutableStateOf("") }
     var replayStatus by remember { mutableStateOf("NOT STARTED") }
     var replayResult by remember { mutableStateOf("No historical replay started.") }
+    var angelFeedStatus by remember { mutableStateOf("NOT CHECKED") }
+    var angelFeedQuote by remember { mutableStateOf("No verified live quote received.") }
+    var angelFeedChecking by remember { mutableStateOf(false) }
 
     LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item {
@@ -230,6 +233,67 @@ class MainActivity : ComponentActivity() {
                 StatusRow("Backend URL",if(apiBaseUrl.isBlank()) "NOT SET" else "CONFIGURED")
                 StatusRow("Analysis","Multi-factor + historical research")
                 StatusRow("Request",requestStatus)
+            }
+        }
+        item {
+            PanelCard {
+                Text("ANGEL ONE LIVE MARKET FEED",fontSize=15.sp,fontWeight=FontWeight.Bold)
+                Pill("LIVE DATA • READ-ONLY • NO ORDERS",AMBER)
+                StatusRow("Connection",angelFeedStatus)
+                Text(angelFeedQuote,color=MUTED,fontSize=12.sp)
+                Text("The backend authenticates using server-side Render secrets. No API key, PIN, TOTP or session token is stored in this APK.",color=MUTED,fontSize=11.sp)
+                Button(
+                    onClick={
+                        if(angelFeedChecking || apiBaseUrl.isBlank()) return@Button
+                        angelFeedChecking=true
+                        angelFeedStatus="CHECKING"
+                        Thread {
+                            var statusText="REQUEST FAILED"
+                            var quoteText="No verified live quote received."
+                            try {
+                                val statusConn=(URL("$apiBaseUrl/api/providers/angel-one").openConnection() as HttpURLConnection)
+                                statusConn.connectTimeout=12000
+                                statusConn.readTimeout=15000
+                                val statusCode=statusConn.responseCode
+                                val statusRaw=(if(statusCode in 200..299) statusConn.inputStream else statusConn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                if(statusCode in 200..299) {
+                                    val root=JSONObject(statusRaw)
+                                    statusText=root.optString("mode","UNKNOWN")+" • "+if(root.optBoolean("connected")) "CONNECTED" else "NOT CONNECTED"
+                                    if(root.optBoolean("connected")) {
+                                        val quoteConn=(URL("$apiBaseUrl/api/providers/angel-one/quote").openConnection() as HttpURLConnection)
+                                        quoteConn.connectTimeout=12000
+                                        quoteConn.readTimeout=15000
+                                        val quoteCode=quoteConn.responseCode
+                                        val quoteRaw=(if(quoteCode in 200..299) quoteConn.inputStream else quoteConn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                        if(quoteCode in 200..299) {
+                                            val q=JSONObject(quoteRaw)
+                                            quoteText="NIFTY LTP: ${q.optDouble("last_price")}\nO: ${q.optDouble("open")}  H: ${q.optDouble("high")}  L: ${q.optDouble("low")}  C: ${q.optDouble("close")}\nIndex volume: ${q.optLong("volume_trade_for_the_day")} (may be zero for an index)\nExchange time: ${q.optString("exchange_timestamp")}"
+                                        } else quoteText="Connected, but latest quote endpoint returned HTTP $quoteCode."
+                                        quoteConn.disconnect()
+                                    } else {
+                                        val missing=root.optJSONArray("missing_server_settings")
+                                        if(missing!=null && missing.length()>0) quoteText="Render setup required: "+(0 until missing.length()).joinToString { missing.optString(it) }
+                                        else quoteText=root.optString("last_error",root.optString("message","Waiting for a verified tick."))
+                                    }
+                                } else {
+                                    statusText="HTTP $statusCode"
+                                    quoteText=statusRaw.take(300)
+                                }
+                                statusConn.disconnect()
+                            } catch(e:Exception) {
+                                statusText="CONNECTION CHECK FAILED"
+                                quoteText=e.message ?: "Network error"
+                            }
+                            Handler(Looper.getMainLooper()).post {
+                                angelFeedStatus=statusText
+                                angelFeedQuote=quoteText
+                                angelFeedChecking=false
+                            }
+                        }.start()
+                    },
+                    enabled=!angelFeedChecking && apiBaseUrl.isNotBlank(),
+                    modifier=Modifier.fillMaxWidth()
+                ) { Text(if(angelFeedChecking) "CHECKING…" else "CHECK ANGEL ONE LIVE FEED") }
             }
         }
         item {

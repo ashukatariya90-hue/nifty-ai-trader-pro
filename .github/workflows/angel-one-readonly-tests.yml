@@ -1,0 +1,39 @@
+name: Angel One Read-only Feed Tests
+
+on:
+  pull_request:
+    paths:
+      - "backend/app/providers/angel_one.py"
+      - "backend/app/main.py"
+      - "backend/tests/test_angel_one_readonly_feed.py"
+      - "backend/requirements.txt"
+      - "app/src/main/java/com/example/niftyaitrader/MainActivity.kt"
+      - ".github/workflows/angel-one-readonly-tests.yml"
+  push:
+    branches: [feature/angelone-readonly-live-feed]
+    paths:
+      - "backend/app/providers/angel_one.py"
+      - "backend/app/main.py"
+      - "backend/tests/test_angel_one_readonly_feed.py"
+      - "backend/requirements.txt"
+      - "app/src/main/java/com/example/niftyaitrader/MainActivity.kt"
+      - ".github/workflows/angel-one-readonly-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  readonly-feed-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install pytest httpx websockets
+      - name: Compile backend modules
+        run: python -m py_compile backend/app/providers/angel_one.py backend/app/main.py
+      - name: Run provider parser and research tests
+        env:
+          PYTHONPATH: backend
+        run: python -m pytest backend/tests/test_angel_one_readonly_feed.py backend/tests/test_ghost_trade_research_v90.py -q

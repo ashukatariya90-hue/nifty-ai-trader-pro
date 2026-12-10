@@ -39,9 +39,17 @@ app = FastAPI(
 
 ledger = PaperLedger(500000)
 market_provider = AuthorizedFeedAdapter()
-angel_one_provider = AngelOneMarketDataAdapter()
-news_provider = NewsSentimentProvider()
 stream_manager = MarketStreamManager()
+angel_one_provider = AngelOneMarketDataAdapter(publish=stream_manager.publish)
+news_provider = NewsSentimentProvider()
+
+@app.on_event("startup")
+async def start_angel_one_readonly_feed():
+    await angel_one_provider.start()
+
+@app.on_event("shutdown")
+async def stop_angel_one_readonly_feed():
+    await angel_one_provider.disconnect()
 historical_replays: dict[str, dict] = {}
 
 
@@ -156,6 +164,14 @@ async def provider_status():
 @app.get("/api/providers/angel-one")
 async def legacy_provider_status():
     return await angel_one_provider.status()
+
+
+@app.get("/api/providers/angel-one/quote")
+async def angel_one_latest_quote():
+    quote = await angel_one_provider.latest_quote("NIFTY")
+    if quote is None:
+        raise HTTPException(status_code=503, detail="No Angel One NIFTY quote received yet.")
+    return quote
 
 
 @app.get("/api/simulation/status")
