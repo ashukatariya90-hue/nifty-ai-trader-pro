@@ -1,5 +1,5 @@
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Body, Header
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from .paper import PaperLedger
 from .analysis import analyze_closes, ema_crossover_backtest
@@ -164,6 +164,14 @@ async def provider_status():
 @app.get("/api/providers/angel-one")
 async def legacy_provider_status():
     return await angel_one_provider.status()
+
+
+@app.get("/api/providers/angel-one/login-url")
+async def angel_one_login_url():
+    try:
+        return angel_one_provider.publisher_login_url()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
 
 @app.get("/api/providers/angel-one/quote")
@@ -951,7 +959,22 @@ async def research_dashboard(payload: ResearchDashboardRequest):
 
 
 @app.get("/", response_class=HTMLResponse)
-async def dashboard():
+async def dashboard(
+    auth_token: str | None = None,
+    feed_token: str | None = None,
+    state: str | None = None
+):
+    if auth_token or feed_token or state:
+        try:
+            await angel_one_provider.accept_publisher_callback(
+                auth_token or "", feed_token or "", state or ""
+            )
+            return RedirectResponse(url="/", status_code=303)
+        except ValueError as exc:
+            return HTMLResponse(
+                "<h2>Angel One authorization could not be completed.</h2><p>Please return to NIFTY AI TRADER PRO and start authorization again.</p>",
+                status_code=400
+            )
     return """<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>
     <title>NIFTY AI TRADER PRO</title><style>
     body{background:#080d18;color:#e8eefc;font:16px Arial;padding:22px}

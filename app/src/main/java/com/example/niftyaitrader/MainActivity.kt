@@ -4,6 +4,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import androidx.activity.ComponentActivity
@@ -223,6 +225,7 @@ class MainActivity : ComponentActivity() {
     var angelFeedStatus by remember { mutableStateOf("NOT CHECKED") }
     var angelFeedQuote by remember { mutableStateOf("No verified live quote received.") }
     var angelFeedChecking by remember { mutableStateOf(false) }
+    val angelContext = LocalContext.current
 
     LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item {
@@ -241,7 +244,36 @@ class MainActivity : ComponentActivity() {
                 Pill("LIVE DATA • READ-ONLY • NO ORDERS",AMBER)
                 StatusRow("Connection",angelFeedStatus)
                 Text(angelFeedQuote,color=MUTED,fontSize=12.sp)
-                Text("The backend authenticates using server-side Render secrets. No API key, PIN, TOTP or session token is stored in this APK.",color=MUTED,fontSize=11.sp)
+                Text("Login opens on Angel One's official page. This app does not ask for your PIN or TOTP.",color=MUTED,fontSize=11.sp)
+                Button(
+                    onClick={
+                        if(angelFeedChecking || apiBaseUrl.isBlank()) return@Button
+                        angelFeedChecking=true
+                        Thread {
+                            var loginUrl=""
+                            var errorText=""
+                            try {
+                                val c=(URL("$apiBaseUrl/api/providers/angel-one/login-url").openConnection() as HttpURLConnection)
+                                c.connectTimeout=12000
+                                c.readTimeout=15000
+                                val code=c.responseCode
+                                val raw=(if(code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                if(code in 200..299) loginUrl=JSONObject(raw).optString("login_url")
+                                else errorText="Login URL request returned HTTP $code: "+raw.take(200)
+                                c.disconnect()
+                            } catch(e:Exception) { errorText=e.message ?: "Could not start Angel One login." }
+                            Handler(Looper.getMainLooper()).post {
+                                angelFeedChecking=false
+                                if(loginUrl.isNotBlank()) {
+                                    runCatching { angelContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(loginUrl))) }
+                                        .onFailure { angelFeedQuote="Could not open Angel One login page: ${it.message}" }
+                                } else angelFeedQuote=errorText
+                            }
+                        }.start()
+                    },
+                    enabled=!angelFeedChecking && apiBaseUrl.isNotBlank(),
+                    modifier=Modifier.fillMaxWidth()
+                ) { Text(if(angelFeedChecking) "OPENING LOGIN…" else "AUTHORIZE WITH ANGEL ONE") }
                 Button(
                     onClick={
                         if(angelFeedChecking || apiBaseUrl.isBlank()) return@Button

@@ -1,26 +1,26 @@
-"""Read-only Angel One SmartAPI market-data adapter.
+"""Read-only Angel One SmartAPI WebSocket adapter using publisher login.
 
-Credentials are read only from server environment variables. No order API is
-implemented or called. The adapter subscribes only to the NIFTY 50 index feed.
+The user authenticates on Angel One's official page. The backend receives only
+short-lived session tokens via the registered redirect URL and keeps them in
+process memory. No PIN/TOTP collection and no order APIs are implemented.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import os
+import secrets
 import struct
-import ipaddress
+import time
 from datetime import datetime, timezone
 from typing import Awaitable, Callable
-
-import httpx
+from urllib.parse import urlencode
 
 from .contracts import parse_tick
 
-
-LOGIN_URL = "https://apiconnect.angelone.in/rest/auth/angelbroking/user/v1/loginByPassword"
 STREAM_URL = "wss://smartapisocket.angelone.in/smart-stream"
-NIFTY_50_TOKEN = "99926000"  # Angel One instrument master: Nifty 50, NSE index.
+PUBLISHER_LOGIN_URL = "https://smartapi.angelone.in/publisher-login"
+NIFTY_50_TOKEN = "99926000"
 NSE_CM = 1
 QUOTE_MODE = 2
 
@@ -31,22 +31,23 @@ class AngelOneMarketDataAdapter:
     def __init__(self, publish: Callable[[object], Awaitable[bool]] | None = None):
         self._publish = publish
         self._task: asyncio.Task | None = None
-        self._ws = None
         self._connected = False
         self._last_event_at: str | None = None
         self._last_error: str | None = None
         self._latest: dict | None = None
+        self._pending_state: str | None = None
+        self._state_created_at: float | None = None
+        self._session: dict | None = None
         self._started = False
 
     def _settings(self) -> dict[str, str]:
         return {
             "api_key": os.getenv("ANGEL_ONE_API_KEY", "").strip(),
             "client_code": os.getenv("ANGEL_ONE_CLIENT_CODE", "").strip(),
-            "pin": os.getenv("ANGEL_ONE_PIN", "").strip(),
-            "totp_secret": os.getenv("ANGEL_ONE_TOTP_SECRET", "").replace(" ", "").strip(),
-            "client_local_ip": os.getenv("ANGEL_ONE_CLIENT_LOCAL_IP", "127.0.0.1").strip(),
-            "client_public_ip": os.getenv("ANGEL_ONE_CLIENT_PUBLIC_IP", "").strip(),
-            "mac_address": os.getenv("ANGEL_ONE_MAC_ADDRESS", "00:00:00:00:00:00").strip(),
+            "redirect_url": os.getenv(
+                "ANGEL_ONE_REDIRECT_URL",
+                "https://nifty-ai-trader-pro.onrender.com"
+            ).strip(),
             "nifty_token": os.getenv("ANGEL_ONE_NIFTY_TOKEN", NIFTY_50_TOKEN).strip(),
         }
 
@@ -55,18 +56,65 @@ class AngelOneMarketDataAdapter:
         required = {
             "ANGEL_ONE_API_KEY": s["api_key"],
             "ANGEL_ONE_CLIENT_CODE": s["client_code"],
-            "ANGEL_ONE_PIN": s["pin"],
-            "ANGEL_ONE_TOTP_SECRET": s["totp_secret"],
+            "ANGEL_ONE_REDIRECT_URL": s["redirect_url"],
         }
         return [name for name, value in required.items() if not value]
 
-    async def start(self):
-        if self._started:
-            return
+    def publisher_login_url(self) -> dict:
+        s = self._settings()
+        missing = self._missing_settings()
+        if missing:
+            raise RuntimeError("Missing server settings: " + ", ".join(missing))
+        self._pending_state = secrets.token_urlsafe(24)
+        self._state_created_at = time.time()
+        query = urlencode({
+            "api_key": s["api_key"],
+            "redirect_url": s["redirect_url"],
+            "state": self._pending_state,
+        })
+        return {
+            "login_url": PUBLISHER_LOGIN_URL + "?" + query,
+            "redirect_url": s["redirect_url"],
+            "expires_in_seconds": 600,
+            "read_only": True,
+            "real_orders_enabled": False,
+        }
+
+    async def accept_publisher_callback(self, auth_token: str, feed_token: str, state: str):
+        if not self._pending_state or not self._state_created_at:
+            raise ValueError("No pending Angel One login was initiated by this backend.")
+        if time.time() - self._state_created_at > 600:
+            self._pending_state = None
+            self._state_created_at = None
+            raise ValueError("Angel One login state expired. Start login again.")
+        if not secrets.compare_digest(state or "", self._pending_state):
+            raise ValueError("Angel One login state did not match.")
+        if not auth_token or not feed_token:
+            raise ValueError("Angel One callback did not include both session tokens.")
+        if len(auth_token) > 8192 or len(feed_token) > 8192:
+            raise ValueError("Angel One callback token length is invalid.")
+
+        self._pending_state = None
+        self._state_created_at = None
+        self._session = {
+            "jwt": auth_token,
+            "feed": feed_token,
+            "api_key": self._settings()["api_key"],
+            "client_code": self._settings()["client_code"],
+            "nifty_token": self._settings()["nifty_token"],
+        }
+        await self._restart_stream()
+
+    async def _restart_stream(self):
+        old_task, self._task = self._task, None
+        self._started = False
+        if old_task and not old_task.done():
+            old_task.cancel()
+            try:
+                await old_task
+            except asyncio.CancelledError:
+                pass
         self._started = True
-        if self._missing_settings():
-            self._last_error = "Server-side Angel One configuration is incomplete."
-            return
         self._task = asyncio.create_task(self._run(), name="angel-one-readonly-feed")
 
     async def disconnect(self):
@@ -79,71 +127,7 @@ class AngelOneMarketDataAdapter:
             except asyncio.CancelledError:
                 pass
         self._connected = False
-        self._ws = None
-
-    async def _discover_public_ipv4(self) -> str:
-        """Resolve the current egress IPv4 for the required SmartAPI login header."""
-        async with httpx.AsyncClient(timeout=8) as client:
-            response = await client.get("https://api.ipify.org")
-        response.raise_for_status()
-        value = response.text.strip()
-        try:
-            if ipaddress.ip_address(value).version != 4:
-                raise ValueError("IPv4 required")
-        except ValueError as exc:
-            raise RuntimeError("Could not determine a valid public IPv4 for SmartAPI login") from exc
-        return value
-
-    async def _login(self) -> dict:
-        s = self._settings()
-        try:
-            import pyotp
-        except ImportError as exc:
-            raise RuntimeError("pyotp dependency is not installed") from exc
-
-        try:
-            totp = pyotp.TOTP(s["totp_secret"]).now()
-        except Exception as exc:
-            raise RuntimeError("Angel One TOTP secret is invalid") from exc
-
-        public_ip = s["client_public_ip"] or await self._discover_public_ipv4()
-        try:
-            if ipaddress.ip_address(public_ip).version != 4:
-                raise ValueError("IPv4 required")
-        except ValueError as exc:
-            raise RuntimeError("Angel One client public IP must be a valid IPv4 address") from exc
-
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "X-UserType": "USER",
-            "X-SourceID": "WEB",
-            "X-ClientLocalIP": s["client_local_ip"],
-            "X-ClientPublicIP": public_ip,
-            "X-MACAddress": s["mac_address"],
-            "X-PrivateKey": s["api_key"],
-        }
-        body = {
-            "clientcode": s["client_code"],
-            "password": s["pin"],
-            "totp": totp,
-        }
-        async with httpx.AsyncClient(timeout=20) as client:
-            response = await client.post(LOGIN_URL, json=body, headers=headers)
-        if response.status_code != 200:
-            raise RuntimeError(f"Angel One login HTTP {response.status_code}")
-        payload = response.json()
-        data = payload.get("data") or {}
-        if not payload.get("status") or not all(data.get(k) for k in ("jwtToken", "feedToken")):
-            code = str(payload.get("errorcode") or "LOGIN_REJECTED")[:40]
-            raise RuntimeError(f"Angel One login rejected ({code})")
-        return {
-            "jwt": data["jwtToken"],
-            "feed": data["feedToken"],
-            "api_key": s["api_key"],
-            "client_code": s["client_code"],
-            "nifty_token": s["nifty_token"],
-        }
+        self._session = None
 
     @staticmethod
     def parse_quote_packet(packet: bytes, expected_token: str = NIFTY_50_TOKEN) -> dict:
@@ -191,10 +175,10 @@ class AngelOneMarketDataAdapter:
 
     async def _run(self):
         delay = 5
-        while self._started:
+        while self._started and self._session:
             try:
-                session = await self._login()
                 import websockets
+                session = self._session
                 headers = {
                     "Authorization": session["jwt"],
                     "x-api-key": session["api_key"],
@@ -208,7 +192,6 @@ class AngelOneMarketDataAdapter:
                     close_timeout=5,
                     max_size=2**20,
                 ) as ws:
-                    self._ws = ws
                     self._connected = True
                     self._last_error = None
                     delay = 5
@@ -230,9 +213,6 @@ class AngelOneMarketDataAdapter:
                             await ws.send("ping")
                             continue
                         if isinstance(message, str):
-                            if message.lower() in ("pong", "ping"):
-                                continue
-                            # Control/error text is not interpreted as a market tick.
                             continue
                         quote = self.parse_quote_packet(message, session["nifty_token"])
                         self._latest = quote
@@ -250,15 +230,12 @@ class AngelOneMarketDataAdapter:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                # Do not retain or log response bodies, tokens, or credential values.
                 self._connected = False
-                self._ws = None
                 self._last_error = str(exc)[:180]
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
             finally:
                 self._connected = False
-                self._ws = None
 
     async def status(self):
         missing = self._missing_settings()
@@ -267,7 +244,8 @@ class AngelOneMarketDataAdapter:
             "provider": self.provider,
             "connected": self._connected,
             "configured": configured,
-            "mode": "LIVE_READ_ONLY" if self._connected else "CONNECTING" if configured and self._started else "OFFLINE_NOT_CONFIGURED" if not configured else "OFFLINE",
+            "mode": "LIVE_READ_ONLY" if self._connected else "AUTHORIZATION_REQUIRED" if configured and not self._session else "OFFLINE_NOT_CONFIGURED" if not configured else "CONNECTING",
+            "authorization_required": configured and self._session is None,
             "read_only": True,
             "real_orders_enabled": False,
             "subscribed_symbols": ["NIFTY"] if self._connected else [],
@@ -275,7 +253,7 @@ class AngelOneMarketDataAdapter:
             "last_event_at": self._last_event_at,
             "last_error": self._last_error,
             "missing_server_settings": missing,
-            "message": "Angel One live feed connected; market data only." if self._connected else "No verified live tick received yet.",
+            "message": "Angel One live feed connected; market data only." if self._connected else "Authorize through the official Angel One login page to start the feed.",
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
 
