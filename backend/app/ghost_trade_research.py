@@ -1,15 +1,18 @@
 """Independent GTI-inspired descriptive market-structure research."""
 from __future__ import annotations
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from math import isfinite
 from statistics import median
 from typing import Any
 
 def _stamp(value: str) -> datetime:
-    try: return datetime.fromisoformat(value.replace("Z","+00:00"))
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z","+00:00"))
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
     except (TypeError,ValueError):
-        try: return datetime.strptime(value[:10],"%Y-%m-%d")
+        try:
+            return datetime.strptime(value[:10],"%Y-%m-%d").replace(tzinfo=timezone.utc)
         except (TypeError,ValueError): raise ValueError("timestamps must be ISO-8601 or YYYY-MM-DD")
 
 def _num(row: dict[str,Any], key: str, index: int) -> float:
@@ -69,7 +72,7 @@ def analyze_ghost_trade_research(rows: list[dict[str,Any]]) -> dict[str,Any]:
         idx=max(z["indices"]); touches=sum(1 for r in clean if r["low"]<=z["upper"] and r["high"]>=z["lower"])
         z.update({"lower":round(z["lower"],4),"upper":round(z["upper"],4),"touches":touches,
           "retests_after_creation":sum(1 for r in clean[idx+1:] if r["low"]<=z["upper"] and r["high"]>=z["lower"]),
-          "last_pivot_at":clean[idx]["timestamp"],"strength":"STRONG" if touches>=4 else "MODERATE" if touches>=2 else "FRESH"})
+          "last_pivot_at":clean[idx]["timestamp"],"available_index":idx,"strength":"STRONG" if touches>=4 else "MODERATE" if touches>=2 else "FRESH"})
         del z["indices"]
     zones=sorted(zones,key=lambda z:z["last_pivot_at"],reverse=True)[:10]
     events=[]
@@ -78,8 +81,8 @@ def analyze_ghost_trade_research(rows: list[dict[str,Any]]) -> dict[str,Any]:
         bv=median(x["volume"] for x in clean[i-20:i]); br=median(ranges[i-20:i])
         vr=r["volume"]/bv if bv>0 else None; rr=ranges[i]/br if br>0 else None
         body=abs(r["close"]-r["open"]); uw=r["high"]-max(r["open"],r["close"]); lw=min(r["open"],r["close"])-r["low"]
-        ad=any(z["type"]=="DEMAND" and r["low"]<=z["upper"] and r["high"]>=z["lower"] for z in zones)
-        su=any(z["type"]=="SUPPLY" and r["low"]<=z["upper"] and r["high"]>=z["lower"] for z in zones)
+        ad=any(z.get("available_index",-1)<i and z["type"]=="DEMAND" and r["low"]<=z["upper"] and r["high"]>=z["lower"] for z in zones)
+        su=any(z.get("available_index",-1)<i and z["type"]=="SUPPLY" and r["low"]<=z["upper"] and r["high"]>=z["lower"] for z in zones)
         tags=[]
         if vr is not None and rr is not None and vr>=1.8 and rr>=1.25: tags.append("YELLOW_UNUSUAL_ACTIVITY")
         if ad and r["close"]>r["open"] and lw>=max(body,tick): tags.append("BLUE_DEMAND_RESPONSE")
@@ -87,6 +90,7 @@ def analyze_ghost_trade_research(rows: list[dict[str,Any]]) -> dict[str,Any]:
         if tags: events.append({"timestamp":r["timestamp"],"close":round(r["close"],4),"tags":tags,
           "volume_vs_prior_20_median":round(vr,3) if vr is not None else None,
           "range_vs_prior_20_median":round(rr,3) if rr is not None else None})
+    for z in zones: z.pop("available_index",None)
     last=clean[-1]
     d=any(z["type"]=="DEMAND" and z["lower"]<=last["close"] for z in zones)
     s=any(z["type"]=="SUPPLY" and z["upper"]>=last["close"] for z in zones)
