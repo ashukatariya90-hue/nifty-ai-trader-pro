@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import struct
+import ipaddress
 from datetime import datetime, timezone
 from typing import Awaitable, Callable
 
@@ -56,7 +57,6 @@ class AngelOneMarketDataAdapter:
             "ANGEL_ONE_CLIENT_CODE": s["client_code"],
             "ANGEL_ONE_PIN": s["pin"],
             "ANGEL_ONE_TOTP_SECRET": s["totp_secret"],
-            "ANGEL_ONE_CLIENT_PUBLIC_IP": s["client_public_ip"],
         }
         return [name for name, value in required.items() if not value]
 
@@ -81,6 +81,19 @@ class AngelOneMarketDataAdapter:
         self._connected = False
         self._ws = None
 
+    async def _discover_public_ipv4(self) -> str:
+        """Resolve the current egress IPv4 for the required SmartAPI login header."""
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get("https://api.ipify.org")
+        response.raise_for_status()
+        value = response.text.strip()
+        try:
+            if ipaddress.ip_address(value).version != 4:
+                raise ValueError("IPv4 required")
+        except ValueError as exc:
+            raise RuntimeError("Could not determine a valid public IPv4 for SmartAPI login") from exc
+        return value
+
     async def _login(self) -> dict:
         s = self._settings()
         try:
@@ -93,13 +106,20 @@ class AngelOneMarketDataAdapter:
         except Exception as exc:
             raise RuntimeError("Angel One TOTP secret is invalid") from exc
 
+        public_ip = s["client_public_ip"] or await self._discover_public_ipv4()
+        try:
+            if ipaddress.ip_address(public_ip).version != 4:
+                raise ValueError("IPv4 required")
+        except ValueError as exc:
+            raise RuntimeError("Angel One client public IP must be a valid IPv4 address") from exc
+
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "X-UserType": "USER",
             "X-SourceID": "WEB",
             "X-ClientLocalIP": s["client_local_ip"],
-            "X-ClientPublicIP": s["client_public_ip"],
+            "X-ClientPublicIP": public_ip,
             "X-MACAddress": s["mac_address"],
             "X-PrivateKey": s["api_key"],
         }

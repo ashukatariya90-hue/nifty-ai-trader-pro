@@ -10,16 +10,16 @@ Add these as **secret environment variables** to the existing Render backend ser
 - `ANGEL_ONE_CLIENT_CODE` — Angel One client code.
 - `ANGEL_ONE_PIN` — trading PIN used only for SmartAPI authentication.
 - `ANGEL_ONE_TOTP_SECRET` — Base32 TOTP setup secret from the authenticator enrollment screen (not a one-time TOTP code).
-- `ANGEL_ONE_CLIENT_PUBLIC_IP` — the backend's stable outbound public IP that has been allowlisted in SmartAPI.
+- `ANGEL_ONE_CLIENT_PUBLIC_IP` — optional; if omitted, the backend discovers its current public IPv4 for the required login header.
 - `ANGEL_ONE_CLIENT_LOCAL_IP` — optional; defaults to 127.0.0.1.
 - `ANGEL_ONE_MAC_ADDRESS` — optional; defaults to 00:00:00:00:00:00.
 - `ANGEL_ONE_NIFTY_TOKEN` — optional; defaults to 99926000 (Nifty 50 index).
 
 The backend generates a fresh TOTP for login in memory. JWT/feed tokens are held in process memory only and are never returned by API endpoints or written to logs.
 
-## Important network prerequisite
+## IP restriction clarification
 
-The SmartAPI app configuration in the Angel One portal has primary/secondary IP fields. The backend's actual outbound public IP must be stable and must match an IP allowed in that portal. A generic Render service may not have a dedicated static outbound IP; verify this in Render before entering an IP. If the outbound address can change, use a hosting plan/provider with static egress or the connection may be rejected.
+Angel One's SmartAPI announcement says static-IP restrictions apply to order and GTT APIs; ordinary login and market-data APIs do not require a registered static IP. This project does not call order or GTT APIs. The login request still requires an `X-ClientPublicIP` header, so the backend discovers its current public IPv4 through ipify unless `ANGEL_ONE_CLIENT_PUBLIC_IP` is explicitly configured. Do not purchase a dedicated IP solely for this read-only feed. If order functionality is ever considered separately, it must remain disabled in this project and would require a separate compliance and static-IP review.
 
 ## Verification
 
