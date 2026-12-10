@@ -10,7 +10,7 @@ on:
       - "app/src/main/java/com/example/niftyaitrader/MainActivity.kt"
       - ".github/workflows/angel-one-readonly-tests.yml"
   push:
-    branches: [feature/angelone-readonly-live-feed]
+    branches: [feature/angelone-readonly-live-feed, fix/angelone-render-startup]
     paths:
       - "backend/app/providers/angel_one.py"
       - "backend/app/main.py"
